@@ -1,0 +1,169 @@
+package main
+
+import (
+	rl "github.com/gen2brain/raylib-go/raylib"
+	"golang.org/x/sys/windows"
+	"os"
+	"runtime"
+	"time"
+)
+
+func init() { runtime.LockOSThread() }
+func window(hidden bool) {
+	flags := uint32(rl.FlagWindowUndecorated | rl.FlagWindowAlwaysRun | rl.FlagWindowResizable | rl.FlagMsaa4xHint | rl.FlagWindowHidden)
+	rl.SetConfigFlags(flags)
+	rl.InitWindow(1320, 828, "Prism")
+	rl.SetExitKey(0)
+	decorate()
+	if !hidden {
+		mw, mh := rl.GetMonitorWidth(0), rl.GetMonitorHeight(0)
+		w, h := min(1320, mw-64), min(828, mh-88)
+		rl.SetWindowSize(w, h)
+		rl.SetWindowPosition((mw-w)/2, (mh-h)/2-14)
+	}
+}
+func (a *player) keys() bool {
+	event := false
+	if paths := dropPaths(); len(paths) > 0 {
+		a.add(paths)
+		event = true
+	}
+	// 按下和松开可能同时进入一帧，依次处理队列里的每次按下。
+	for key := rl.GetKeyPressed(); key != 0; key = rl.GetKeyPressed() {
+		event = true
+		switch key {
+		case rl.KeyF5:
+			go gather([]string{musicDir()}, a.files)
+			a.notice("已重新扫描音乐文件夹")
+		case rl.KeyO:
+			if rl.IsKeyDown(rl.KeyLeftControl) || rl.IsKeyDown(rl.KeyRightControl) {
+				a.add(pick())
+			}
+		case rl.KeySpace:
+			a.toggle()
+		case rl.KeyEscape:
+			a.back()
+		case rl.KeyL:
+			if a.focus {
+				a.immerse()
+			}
+			a.showLyrics = !a.showLyrics
+		case rl.KeyQ:
+			a.openList()
+		case rl.KeyF, rl.KeyF11:
+			a.immerse()
+		case rl.KeyE:
+			a.openEQ()
+		case rl.KeyM:
+			a.mute()
+		case rl.KeyLeft, rl.KeyRight:
+			step := 1
+			if key == rl.KeyLeft {
+				step = -1
+			}
+			if rl.IsKeyDown(rl.KeyLeftShift) || rl.IsKeyDown(rl.KeyRightShift) {
+				pos, _ := a.position()
+				a.seek(pos + float64(5*step))
+			} else {
+				a.step(step, false)
+			}
+		case rl.KeyUp:
+			a.setVol(a.vol + .05)
+		case rl.KeyDown:
+			a.setVol(a.vol - .05)
+		}
+	}
+	return event
+}
+func watch(dir string, out chan<- []string) {
+	if dir == "" {
+		return
+	}
+	h, err := windows.FindFirstChangeNotification(dir, true, windows.FILE_NOTIFY_CHANGE_FILE_NAME|windows.FILE_NOTIFY_CHANGE_DIR_NAME)
+	if err != nil {
+		return
+	}
+	defer windows.FindCloseChangeNotification(h)
+	for {
+		n, err := windows.WaitForSingleObject(h, windows.INFINITE)
+		if err != nil || n != windows.WAIT_OBJECT_0 {
+			return
+		}
+		time.Sleep(520 * time.Millisecond)
+		if windows.FindNextChangeNotification(h) != nil {
+			return
+		}
+		gather([]string{dir}, out)
+	}
+}
+func main() {
+	hidden := len(os.Args) > 1 && os.Args[1] == "--hidden"
+	rl.SetTraceLogLevel(rl.LogWarning)
+	window(hidden)
+	defer rl.CloseWindow()
+	d := newDisplay()
+	defer d.close()
+	a := newPlayer()
+	if hidden {
+		a.mute()
+	}
+	defer a.close()
+	go func() {
+		args := os.Args[1:]
+		if hidden {
+			args = args[1:]
+		}
+		if len(args) > 0 {
+			gather(args, a.files)
+		}
+		gather([]string{musicDir()}, a.files)
+	}()
+	go watch(musicDir(), a.files)
+	then := time.Now()
+	shown := false
+	animateUntil := then.Add(2 * time.Second)
+	var previous rl.Vector2
+	for !rl.WindowShouldClose() && !a.exit {
+		now := time.Now()
+		dt := clamp(float32(now.Sub(then).Seconds()), .001, .07)
+		then = now
+		p := rl.GetMousePosition()
+		inputEvent := a.keys() || p != previous || rl.IsMouseButtonPressed(0) || rl.IsMouseButtonReleased(0) || rl.GetMouseWheelMove() != 0 || rl.IsWindowResized()
+		event := inputEvent || len(a.arts) > 0 || len(a.files) > 0 || len(a.results) > 0
+		if inputEvent {
+			a.activity = now
+		}
+		previous = p
+		a.update(dt)
+		if rl.IsWindowMinimized() {
+			idleWait(72)
+			rl.PollInputEvents()
+			continue
+		}
+		if event || a.playing || a.drag != "" || now.Before(a.until) || a.reveal < 1 || a.journey != flag(a.focus) || a.console != flag(a.tuning) || a.speed != flag(a.playing) || (a.focus && a.lift != flag(!a.playing)) || (a.chrome > 0 && a.chrome < 1) {
+			animateUntil = now.Add(820 * time.Millisecond)
+		}
+		if now.After(animateUntil) {
+			idleWait(150)
+			rl.PollInputEvents()
+			continue
+		}
+		d.begin()
+		i := poll()
+		d.render(a, i, dt)
+		if !hidden && !shown {
+			rl.ClearWindowState(rl.FlagWindowHidden)
+			shown = true
+		}
+		period := time.Second / 60
+		if !rl.IsWindowFocused() {
+			period = time.Second / 24
+		}
+		if a.playing && a.drawer == 0 && a.offset == 0 && a.reveal == 1 && a.journey == flag(a.focus) && a.console == flag(a.tuning) && now.After(a.until) && !event && a.drag == "" {
+			period = max(period, time.Second/40)
+		}
+		if left := period - time.Since(now); left > 0 {
+			time.Sleep(left)
+		}
+	}
+}

@@ -1,0 +1,253 @@
+package main
+
+import (
+	"fmt"
+	rl "github.com/gen2brain/raylib-go/raylib"
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+)
+
+func snap(t *testing.T, name string) {
+	im := rl.LoadImageFromScreen()
+	defer rl.UnloadImage(im)
+	px := rl.LoadImageColors(im)
+	defer rl.UnloadImageColors(px)
+	dst := image.NewRGBA(image.Rect(0, 0, int(im.Width), int(im.Height)))
+	for n, c := range px {
+		dst.SetRGBA(n%int(im.Width), n/int(im.Width), c)
+	}
+	f, err := os.Create(filepath.Join(".work", name+".png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err = png.Encode(f, dst); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestVisual(t *testing.T) {
+	if os.Getenv("PRISM_TEST_SCENE") != "1" {
+		t.Skip("local render")
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	window(true)
+	defer rl.CloseWindow()
+	d := newDisplay()
+	defer d.close()
+	a := newPlayer()
+	defer a.close()
+	volume(0)
+	go gather([]string{musicDir()}, a.files)
+	frame := func(i *input) { d.begin(); a.update(1. / 60); d.render(a, i, 1./60) }
+	wait := func(n int) {
+		for range n {
+			frame(&input{})
+		}
+	}
+	start := time.Now()
+	for time.Since(start) < 6*time.Second {
+		frame(&input{})
+		if len(a.tracks) > 0 && a.current().tex.ID != 0 && a.peaks.path != "" && a.frame > 65 {
+			break
+		}
+		time.Sleep(3 * time.Millisecond)
+	}
+	if a.song == nil {
+		t.Fatal("failed to read test music")
+	}
+	wait(50)
+	fmt.Printf("ready %.3fs, %d files, %s, %d lyrics, %d frames\n", time.Since(start).Seconds(), len(a.tracks), a.current().title, len(a.lines), a.frame)
+	a.seek(63.25)
+	a.toggle()
+	wait(6)
+	snap(t, "shelf")
+	frame(&input{x: 760, y: 38, pressed: true})
+	wait(63)
+	if !a.focus || d.w != float32(rl.GetMonitorWidth(0)) {
+		t.Fatal("immersive", d.w, d.h, a.focus)
+	}
+	a.activity = time.Now().Add(-4 * time.Second)
+	wait(80)
+	if a.chrome != 0 || !rl.IsCursorHidden() {
+		t.Fatal("fade", a.chrome)
+	}
+	snap(t, "focus")
+	a.activity = time.Now()
+	wait(50)
+	snap(t, "active")
+	if a.chrome != 1 || rl.IsCursorHidden() {
+		t.Fatal("wake")
+	}
+	// 暂停到歌词滚动稳定，避免测试在换行过程中点到上一句。
+	a.toggle()
+	wait(48)
+	if j := a.line() + 1; j < len(a.lines) {
+		frame(&input{x: d.w * .61, y: d.h*.518 + min(d.h*.072, 64*d.k), pressed: true})
+		if delta := a.song.time() - a.lines[j].sec; delta < -.005 || delta > .4 {
+			t.Fatal("click lyric", delta)
+		}
+	}
+	a.toggle()
+	frame(&input{x: d.w - 96*d.k, y: 39 * d.k, pressed: true})
+	wait(92)
+	if a.focus || d.w != 1320 || d.h != 828 {
+		t.Fatal("restore", d.w, d.h)
+	}
+	frame(&input{x: 1058, y: 750, pressed: true})
+	wait(20)
+	if a.tracks[1].tex.ID == 0 {
+		t.Fatal("neighbor cover evicted")
+	}
+	if !a.tuning {
+		t.Fatal("open EQ")
+	}
+	frame(&input{x: 660, y: 253, pressed: true})
+	wait(35)
+	if !a.eq.on {
+		t.Fatal("EQ preset")
+	}
+	snap(t, "eq")
+	if a.eq.gains != profiles[2].gains {
+		t.Fatal("vocal profile")
+	}
+	frame(&input{x: 384, y: 510, pressed: true, down: true})
+	frame(&input{x: 384, y: 410, down: true})
+	frame(&input{x: 384, y: 410, released: true})
+	if a.eq.gains[0] != 6 || a.drag != "" {
+		t.Fatal("gain slider", a.eq)
+	}
+	frame(&input{x: 384, y: 512, wheel: -1})
+	if a.eq.gains[0] != 5.5 {
+		t.Fatal("fine adjustment", a.eq)
+	}
+	for _, on := range []bool{false, true} {
+		frame(&input{x: 927, y: 195, pressed: true})
+		if a.eq.on != on || a.eq.gains[0] != 5.5 {
+			t.Fatal("bypass switch", a.eq)
+		}
+	}
+	frame(&input{x: 961, y: 646, pressed: true})
+	if a.eq != (equalizer{}) {
+		t.Fatal("reset", a.eq)
+	}
+	frame(&input{x: 55, y: 750, pressed: true})
+	if a.tuning {
+		t.Fatal("outside click")
+	}
+	frame(&input{x: 660, y: 750, pressed: true, down: true})
+	if a.playing {
+		t.Fatal("pause")
+	}
+	frame(&input{x: 660, y: 655, pressed: true, down: true})
+	frame(&input{x: 660, y: 655, released: true})
+	if x := a.song.time() / a.song.length; x < .48 || x > .52 {
+		t.Fatal("seek", x)
+	}
+	frame(&input{x: 660, y: 38, pressed: true})
+	wait(42)
+	if !a.showLyrics {
+		t.Fatal("lyrics")
+	}
+	snap(t, "lyrics")
+	frame(&input{x: 1276, y: 750, pressed: true})
+	wait(30)
+	if !a.list {
+		t.Fatal("list")
+	}
+	snap(t, "list")
+	a.list = false
+	a.showLyrics = false
+	wait(38)
+	frame(&input{x: 745, y: 752, pressed: true})
+	if a.at != 1 {
+		t.Fatal("next")
+	}
+	wait(40)
+	snap(t, "lift")
+	wait(65)
+	snap(t, "second")
+	a.selectTrack(2, 0, false)
+	wait(105)
+	snap(t, "third") // 无声验证列表选择、音量、拖动、自动换曲和尾曲的三种行为。
+	a.list = true
+	wait(24)
+	frame(&input{x: 1050, y: 189, pressed: true})
+	if a.at != 1 || !a.playing || a.list {
+		t.Fatal("queue selection")
+	}
+	a.toggle()
+	wait(30)
+	frame(&input{x: 660, y: 300, pressed: true, down: true})
+	frame(&input{x: 519, y: 300, down: true})
+	frame(&input{x: 513, y: 300, released: true})
+	if a.at != 2 {
+		t.Fatal("shelf drag")
+	}
+	wait(32)
+	for mode := 0; mode < 3; mode++ {
+		a.mode = mode
+		a.selectTrack(len(a.tracks)-1, 0, false)
+		a.seek(a.song.length - .1)
+		a.toggle()
+		deadline := time.Now().Add(2 * time.Second)
+		for a.playing && a.song.time() > a.song.length-.5 && time.Now().Before(deadline) {
+			frame(&input{})
+			time.Sleep(8 * time.Millisecond)
+		}
+		if mode == 0 && a.at != 0 || mode > 0 && a.at != len(a.tracks)-1 || a.playing != (mode != 1) {
+			t.Fatalf("end mode %v at %v playing %v", mode, a.at, a.playing)
+		}
+		if a.playing {
+			a.toggle()
+		}
+	}
+	frame(&input{x: 1207, y: 750, pressed: true, down: true})
+	frame(&input{x: 1207, y: 750, released: true})
+	if a.vol < .45 || a.vol > .8 {
+		t.Fatal("volume")
+	}
+	a.mute()
+	if !a.muted {
+		t.Fatal("mute")
+	}
+	a.mode = 0
+	rl.SetWindowSize(840, 570)
+	wait(102)
+	if d.w != 840 || d.h != 570 {
+		t.Fatal("resize", d.w, d.h)
+	}
+	snap(t, "compact")
+	frame(&input{x: 420, y: 196, pressed: true, down: true})
+	frame(&input{x: 420, y: 114, down: true})
+	frame(&input{x: 420, y: 114, released: true})
+	wait(90)
+	if !a.focus || a.journey != 1 {
+		t.Fatal("take sleeve by dragging up")
+	}
+	a.back()
+	wait(90)
+	if a.focus || a.journey != 0 || d.w != 840 {
+		t.Fatal("restore compact")
+	}
+	before := len(a.tracks)
+	a.add([]string{".work/samples"})
+	deadline := time.Now().Add(3 * time.Second)
+	for len(a.tracks) == before && time.Now().Before(deadline) {
+		frame(&input{})
+		time.Sleep(1 * time.Millisecond)
+	}
+	if len(a.tracks) != before+4 || a.at != before {
+		t.Fatal("folder import", len(a.tracks), before, a.at)
+	}
+	a.append([]string{a.current().path}, false)
+	if len(a.tracks) != before+4 {
+		t.Fatal("deduplicate")
+	}
+	fmt.Println("playback, resizing, modes, import and de-duplication verified")
+}
