@@ -26,6 +26,7 @@ if ($Test) {
     go test -count=1 -v ./src
     if ($LASTEXITCODE) {throw 'Tests failed'}
 }
-go build -trimpath -ldflags '-s -w -H=windowsgui -extldflags=-static' -o $OutputName ./src
+# cgo 的构建标识会随源码路径变化，发布文件保留 Git 提交信息。
+go build -trimpath -ldflags '-s -w -buildid= -H=windowsgui -extldflags=-static' -o $OutputName ./src
 if ($LASTEXITCODE) {throw 'Build failed'}
 Get-Item -LiteralPath $OutputName | Select-Object FullName,Length
