@@ -1,0 +1,5 @@
+# 着色器、清单和许可声明会直接嵌入程序，统一检出时的换行格式。
+* text=auto eol=lf
+*.ico binary
+*.jpg binary
+*.webp binary
