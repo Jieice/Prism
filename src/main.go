@@ -233,9 +233,17 @@ func main() {
 		wake := a.sleeping && !asleep
 		if !a.sleeping && asleep {
 			d.releaseRoom()
-			go debug.FreeOSMemory()
+			pending := a.arts
+			a.sleep(true)
+			// 等最后一次解码结束再归还内存，主线程仍可处理播放和恢复窗口。
+			go func() {
+				for range pending {
+				}
+				debug.FreeOSMemory()
+			}()
+		} else if wake {
+			a.sleep(false)
 		}
-		a.sleep(asleep)
 		event := wake || inputEvent || len(a.arts) > 0 || len(a.files) > 0 || len(a.results) > 0 || len(a.catalog) > 0 || a.indexing
 		if inputEvent {
 			a.activity = now

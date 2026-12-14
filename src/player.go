@@ -54,6 +54,7 @@ type player struct {
 	lines                                                                          []lyric
 	peaks                                                                          envelope
 	cancel                                                                         context.CancelFunc
+	measuring                                                                      bool
 	results                                                                        chan envelope
 	arts                                                                           chan artResult
 	jobs                                                                           chan *track
@@ -73,14 +74,35 @@ type player struct {
 }
 
 func newPlayer() *player {
-	a := &player{previous: -1, hover: map[int]float32{}, chrome: 1, lift: 1, seen: map[string]int{}, vol: .68, at: -1, hovered: -1, results: make(chan envelope, 1), jobs: make(chan *track, 12), arts: make(chan artResult, 3), files: make(chan []string, 8), hue: [3]float32{.39, .22, .45}}
+	a := &player{previous: -1, hover: map[int]float32{}, chrome: 1, lift: 1, seen: map[string]int{}, vol: .68, at: -1, hovered: -1, results: make(chan envelope, 1), files: make(chan []string, 8), hue: [3]float32{.39, .22, .45}}
 	a.favorites = map[string]bool{}
-	a.catalog = make(chan artResult, 16)
-	a.stopArt = make(chan struct{})
-	go artQueue(a.jobs, a.arts, a.stopArt)
+	a.startArtwork()
 	volume(a.vol * a.sleepGain())
 	return a
 }
+
+func (a *player) startArtwork() {
+	a.jobs = make(chan *track, 12)
+	a.arts = make(chan artResult, 3)
+	a.catalog = make(chan artResult, 16)
+	a.stopArt = make(chan struct{})
+	go artQueue(a.jobs, a.arts, a.stopArt)
+}
+
+func (a *player) stopArtwork() {
+	if a.stopArt == nil {
+		return
+	}
+	close(a.stopArt)
+	close(a.jobs)
+	// 唤醒后使用新队列，旧解码任务即使晚到也不会占用新队列。
+	a.stopArt, a.jobs, a.arts, a.catalog = nil, nil, nil, nil
+	if a.indexing {
+		a.indexing = false
+		a.tagCursor = a.tagStart
+	}
+}
+
 func (a *player) current() *track {
 	if a.at < 0 || a.at >= len(a.tracks) {
 		return nil
@@ -177,9 +199,7 @@ func (a *player) adopt(idx, step int, s *source) {
 	if idx < 0 || idx >= len(a.tracks) {
 		return
 	}
-	if a.cancel != nil {
-		a.cancel()
-	}
+	a.stopAnalysis()
 	a.attempted = false
 	a.flipped = false
 	a.flip = 0
@@ -329,7 +349,7 @@ func (a *player) lineTime(i int) float64 { return a.lines[i].sec + float64(a.del
 func (a *player) request(i int) {
 	t := a.tracks[i]
 	t.last = a.frame
-	if t.loading || t.tex.ID > 0 {
+	if t.loading || t.noCover || t.tex.ID > 0 {
 		return
 	}
 	select {
@@ -394,6 +414,7 @@ func (a *player) update(dt float32) {
 		if t := a.current(); t != nil && t.path == e.path {
 			a.peaks = e
 			if e.measured {
+				a.measuring = false
 				t.measured, t.loudness = true, e.loudness
 				a.applyLevel()
 			}
@@ -420,9 +441,10 @@ func (a *player) update(dt float32) {
 	case r := <-a.arts:
 		t := r.t
 		a.assignTags(r)
+		t.loading = false
+		t.noCover = r.pixels == nil
 		if r.pixels != nil {
 			t.tex = upload(r.pixels)
-			t.loading = false
 		}
 		t.tint = r.tint
 		a.artRevision++
@@ -531,9 +553,7 @@ func (a *player) update(dt float32) {
 }
 func (a *player) close() {
 	a.syncSong(true)
-	if a.cancel != nil {
-		a.cancel()
-	}
+	a.stopAnalysis()
 	setMeter(false)
 	exitAudio()
 	a.song.close()
@@ -542,8 +562,15 @@ func (a *player) close() {
 			rl.UnloadTexture(t.tex)
 		}
 	}
-	close(a.stopArt)
-	close(a.jobs)
+	a.stopArtwork()
+}
+
+func (a *player) stopAnalysis() {
+	if a.cancel != nil {
+		a.cancel()
+		a.cancel = nil
+	}
+	a.measuring = false
 }
 
 func (a *player) prepareView() {
@@ -558,14 +585,14 @@ func (a *player) prepareView() {
 		a.assignTags(metadata(t))
 	}
 	measure := a.normalize && !t.hasGain && !t.measured
-	if !measure && (a.sleeping || a.peaks.path == t.path) {
+	// 响度分析同时生成波形，恢复窗口时复用尚未完成的扫描。
+	if a.measuring || !measure && (a.sleeping || a.peaks.path == t.path) {
 		return
 	}
-	if a.cancel != nil {
-		a.cancel()
-	}
+	a.stopAnalysis()
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancel = cancel
+	a.measuring = measure
 	go analyze(ctx, t.path, a.results, measure)
 }
 func (a *player) sleep(on bool) {
@@ -580,26 +607,21 @@ func (a *player) sleep(on bool) {
 		a.liftByHand = 0
 		a.held = nil
 		a.asleepAt = pos
+		a.stopArtwork()
 		for j, t := range a.tracks {
-			if j != a.at && t.tex.ID != 0 && absInt(j-a.at) > 1 {
+			t.loading = false
+			if j != a.at && t.tex.ID != 0 {
 				rl.UnloadTexture(t.tex)
 				t.tex = rl.Texture2D{}
 				a.artRevision++
 			}
 		}
-		if t := a.current(); a.cancel != nil && (!a.normalize || t == nil || t.measured) {
-			a.cancel()
-		}
-		for len(a.jobs) > 0 {
-			select {
-			case t := <-a.jobs:
-				t.loading = false
-			default:
-				return
-			}
+		if t := a.current(); !a.normalize || !a.measuring || t == nil || t.hasGain || t.measured {
+			a.stopAnalysis()
 		}
 		return
 	}
+	a.startArtwork()
 	a.prepareView()
 	a.rotation = float32(math.Mod(float64(a.rotation)+(pos-a.asleepAt)*(2*math.Pi*100/180), 2*math.Pi))
 	a.speed = flag(a.playing)

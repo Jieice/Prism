@@ -33,7 +33,7 @@ type track struct {
 	path, title, artist, format string
 	tex                         rl.Texture2D
 	tint                        [3]float32
-	loading                     bool
+	loading, noCover            bool
 	last                        int
 }
 
@@ -171,7 +171,14 @@ func cover(t *track) (r artResult) {
 	return
 }
 func artQueue(jobs <-chan *track, results chan<- artResult, stop <-chan struct{}) {
+	defer close(results)
 	for t := range jobs {
+		// select 会先求值发送表达式，取消后要在解码之前退出。
+		select {
+		case <-stop:
+			return
+		default:
+		}
 		select {
 		case <-stop:
 			return

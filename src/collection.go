@@ -16,8 +16,8 @@ import (
 )
 
 type extras struct {
-	queue     []int
-	tagCursor int
+	queue               []int
+	tagCursor, tagStart int
 
 	editing  bool
 	band     int
@@ -188,6 +188,7 @@ done:
 		return
 	}
 	var pending []*track
+	a.tagStart = a.tagCursor
 	for a.tagCursor < len(a.tracks) {
 		t := a.tracks[a.tagCursor]
 		a.tagCursor++
@@ -202,17 +203,23 @@ done:
 		return
 	}
 	a.indexing = true
+	stop, catalog := a.stopArt, a.catalog
 	go func() {
 		for _, t := range pending {
 			select {
-			case <-a.stopArt:
+			case <-stop:
 				return
-			case a.catalog <- metadata(t):
+			default:
+			}
+			select {
+			case <-stop:
+				return
+			case catalog <- metadata(t):
 			}
 		}
 		select {
-		case <-a.stopArt:
-		case a.catalog <- artResult{}:
+		case <-stop:
+		case catalog <- artResult{}:
 		}
 	}()
 }
