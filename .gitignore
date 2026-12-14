@@ -1,6 +1,7 @@
 /.work/
 /*.exe
-/*.syso
+*.syso
+/预览/
 /预览*.png
 /预览*.mp4
 /B站素材/

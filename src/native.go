@@ -1,9 +1,10 @@
 package main
 
 /*
-#cgo CFLAGS: -I${SRCDIR}/.work/include -O2
+#cgo CFLAGS: -I${SRCDIR}/../.work/include -O2
 #cgo LDFLAGS: -lcomdlg32 -lshell32 -lgdi32 -ldwmapi
 #include "native.h"
+#include "stb_image_resize2.h"
 */
 import "C"
 import (
@@ -71,6 +72,7 @@ func dropPaths() []string {
 	}
 	return paths
 }
+func covered() bool   { return C.covered(rl.GetWindowHandle()) != 0 }
 func idleWait(ms int) { C.idleWait(C.int(ms)) }
 func cinema(on bool)  { C.setCinema(rl.GetWindowHandle(), C.int(flag(on))) }
 func decorate()       { C.setupFrame(rl.GetWindowHandle()) }
@@ -110,7 +112,7 @@ func (s *source) close() {
 		s.s = nil
 	}
 }
-func (s *source) play() bool { return C.startSong(s.s) != 0 }
+func (s *source) play() bool { return s.route(endpoint{}, false) }
 func (s *source) pause()     { C.pauseSong(s.s) }
 func (s *source) seek(v float64) bool {
 	return C.seekSong(s.s, C.double(max(0.0, min(v, s.length)))) != 0
@@ -131,3 +133,36 @@ func filterSamples(data []float32) {
 	}
 }
 func exitAudio() { C.audioExit() }
+
+// 在封面工作线程调用 raylib 已链接的缩放器，用完立即释放原图的中间缓冲。
+func coverBuffer(size int) ([]byte, func()) {
+	p := C.malloc(C.size_t(size))
+	return unsafe.Slice((*byte)(p), size), func() { C.free(p) }
+}
+func shrinkCover(src, dst []byte, side, n int) bool {
+	return C.stbir_resize_uint8_linear((*C.uchar)(&src[0]), C.int(side), C.int(side), 0, (*C.uchar)(&dst[0]), C.int(n), C.int(n), 0, C.STBIR_RGBA_PM) != nil
+}
+
+type endpoint struct{ id, name string }
+
+func outputs() []endpoint {
+	list := []endpoint{{name: "系统默认"}}
+	var count C.uint
+	ptr := C.listOutputs(&count)
+	if ptr == nil {
+		return list
+	}
+	defer C.free(unsafe.Pointer(ptr))
+	for _, v := range unsafe.Slice(ptr, int(count)) {
+		id := syscall.UTF16ToString(unsafe.Slice((*uint16)(unsafe.Pointer(&v.id[0])), len(v.id)))
+		list = append(list, endpoint{id, C.GoString(&v.name[0])})
+	}
+	return list
+}
+func (s *source) route(out endpoint, exclusive bool) bool {
+	return C.startSong(s.s, wide(out.id), C.int(flag(exclusive))) != 0
+}
+func streamRate() int                 { return int(C.streamRate()) }
+func setGain(g float32, instant bool) { C.adjustGain(C.float(g), C.int(flag(instant))) }
+func meterLevels() (v [2]float32)     { C.meterLevels((*C.float)(&v[0])); return }
+func setMeter(on bool)                { C.setMeter(C.int(flag(on))) }

@@ -59,11 +59,12 @@ vec4 vinyl(vec2 p,float lod){
  float rings=.56+.28*cos(441.*radius)+.16*cos(685.*radius);
  float grain=noise(floor(vec2(radius*590.,b*12.)));
  float tracks=1.-.48*cuts+.14*sin(63.*r)+.065*cos(135.*r);
- vec3 env=mix(silver,ivory,.22+.30*sin(axis));
+ vec3 env=mix(silver,ivory,.45+.30*sin(axis));
  vec3 c=vec3(.026,.026,.034)+(.016+.028*rings+.022*grain)*tracks;
  c+=env*(.196*broad+.145*gleam+.085*crossLight)*(.5+.83*rings)*tracks;
  c+=mix(tint.rgb,ivory,.37)*.086*band(sin(axis-1.07),0.,.43);
- c+=.065*ivory*band(facet,-.28,.025)*(.4+.6*rings);
+ c+=.077*ivory*band(facet,-.28,.025)*(.4+.6*rings);
+ c+=vec3(.116,.054,.019)*band(facet,.022,.12)*(.3+rings)*smoothstep(.41,.56,r);
  c*=1.-.55*cuts;
  c+=.08*stripe(r-.531,.0009)+.068*stripe(r-.641,.0007)+.08*stripe(r-.775,.0009)+.06*stripe(r-.879,.0007);
  if(r<.438){
@@ -85,6 +86,8 @@ vec3 front(vec2 p,float lod){
  float ex=.5-abs(p.x),ey=.5-abs(p.y),edge=min(ex,ey);
  float l=x+.54*y+pose.x*.67-.83*pose.y;
  vec3 col=art(uv,lod);
+ float grazing=band(l,1.44*solo.w-.58,.124)*solo.w;
+ col+=ivory*(.082*grazing+.059*solo.y*band(x,.84,.19));
  col*=1.-.21*band(x,.026,.005)-.23*band(x,.998,.005);
  col+=ivory*(.045*band(l,.45,.25)+.03*band(l,1.19,.32)+.087*band(x,.015,.007));
  col+=.028*(noise(gl_FragCoord.xy)-.5);
@@ -134,11 +137,11 @@ vec4 chassis(vec3 o,vec3 d,vec2 p){
   float u=q.x+q.y*.25;
   float grain=noise(gl_FragCoord.xy);
   float v=150.*(t==lo.z?q.y:q.z)+.77*sin(8.*u+2.*sin(5.*q.z))+.37*sin(23.*u);
-  vec3 c=vec3(.345,.17,.083)*(.76+.21*cos(v)+.127*cos(4.*v+.33*sin(u*40.))+.09*sin(11.*v)+.21*grain);
+  vec3 c=vec3(.456,.245,.123)*(.76+.21*cos(v)+.127*cos(4.*v+.33*sin(u*40.))+.09*sin(11.*v)+.21*grain);
   c+=ivory*.067*band(u,-.34,.38);
   if(t==lo.z){
    if(b>.016){
-    c=vec3(.114,.115,.125)*(.9+.21*grain)+.07*ivory*band(u,.04,.61);
+    c*=.91; c+=.053*ivory*band(u,.03,.57)+.021*grain;
     c+=.093*stripe(b-.021,.001);
     c*=.27+.73*smoothstep(.513,.604,r);
     c*=1.-.7*band(length(q.xy+ctr.xy-vec2(.536,-.34)),0.,.09);
@@ -198,10 +201,10 @@ vec4 turntable(vec2 p,float lod,vec4 under){
    c=vec4(edge,1.);
  }
  vec2 mount=vec2(.536,-.361);
- vec2 arm=rot(mix(1.77+.596*solo.y,1.375,solo.z))*(p-mount);
+ vec2 arm=rot(mix(1.77+.596*solo.y,1.375,smoothstep(.13,1.,solo.z)))*(p-mount);
  float dist=length(p-mount);
- float shade=length(vec2(arm.x-clamp(arm.x,-.11,.418),arm.y+.023));
- c.rgb*=1.-.72*band(shade,0.,.023);
+ float shade=length(vec2(arm.x-clamp(arm.x,-.11,.418),arm.y+.019+.017*solo.z));
+ c.rgb*=1.-(.78-.29*solo.z)*band(shade,0.,.02+.012*solo.z);
  if(dist<.071){
    float theta=atan(p.y-mount.y,p.x-mount.x);
    c=vec4(steel(theta)*(.21+.31*stripe(dist-.066,.002)+.62*stripe(dist-.052,.0015))+.031,1.);
@@ -224,7 +227,7 @@ vec4 turntable(vec2 p,float lod,vec4 under){
 }
 void main(){
  vec2 p=region.xy+region.zw*fragTexCoord;
- float lod=max(0.,log2(float(textureSize(texture0,0).x)*tint.w)-.25);
+ float lod=max(0.,log2(float(textureSize(texture0,0).x)*tint.w)-.46);
  if(solo.x>.5){
   vec3 origin=local(vec3(0.,0.,D)),dir=local(vec3(p,-D));
   vec2 top=(origin-dir*(origin.z/dir.z)).xy;

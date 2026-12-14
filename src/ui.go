@@ -8,6 +8,7 @@ import (
 )
 
 type input struct {
+	volumeTip                              bool
 	x, y, wheel                            float32
 	pressed, down, released, hand, blocked bool
 	tip                                    string
@@ -101,7 +102,7 @@ func (d *display) shelf(a *player, i *input, js []jewel, dt float32) {
 	if a.showLyrics {
 		d.lyrics(a, i)
 	}
-	region := i.over(w*.5, h*.365, w, .48*h) && (!a.showLyrics || i.x < w*.48)
+	region := i.over(w*.5, h*.397, w, .548*h) && (!a.showLyrics || i.x < w*.48)
 	if region {
 		if !a.showLyrics {
 			for j, dir := range []int{-1, 1} {
@@ -109,7 +110,7 @@ func (d *display) shelf(a *player, i *input, js []jewel, dt float32) {
 				if j == 1 {
 					x = w - x
 				}
-				y := h * .365
+				y := h * .418
 				hot := i.hit(x, y, 48*k, 62*k)
 				if len(js) > 1 {
 					circle(x, y, 19*k, alpha(dark, .52+.35*flag(hot)))
@@ -155,23 +156,31 @@ func (d *display) shelf(a *player, i *input, js []jewel, dt float32) {
 			a.dragY = i.y
 			a.liftByHand = 0
 			a.dragIndex = a.hovered
+			if a.reveal < 1 || a.offset != 0 {
+				a.held = append(a.held[:0], js...)
+			}
 		}
 	}
 	if a.drag == "deck" {
 		delta := i.x - a.dragX
 		if i.down {
-			a.liftByHand = clamp((a.dragY-i.y)/(h*.18), 0, 1)
-			a.offset = clamp(delta/(h*.32), -.94, .94)
+			a.liftByHand = 0
+			if abs(delta) < 72*k && abs(delta) < abs(a.dragY-i.y) {
+				a.liftByHand = clamp((a.dragY-i.y)/(h*.18), 0, 1)
+			}
+			if len(a.tracks) > 1 && abs(delta) > max(4*k, abs(a.dragY-i.y)) {
+				a.offset = clamp(delta/min(h*.32, 260*k), -1, 1)
+			} else {
+				a.offset = 0
+			}
 		} else {
 			a.drag = ""
 			if a.liftByHand > .54 && a.dragIndex == a.at && abs(delta) < 72*k {
 				a.immerse()
-			} else if abs(delta) > 44*k {
-				if delta > 0 {
-					a.step(-1, false)
-				} else {
-					a.step(1, false)
-				}
+			} else if abs(delta) > 44*k && abs(delta) >= abs(a.dragY-i.y) {
+				a.finishSlide(delta / min(h*.32, 260*k))
+			} else if abs(delta) > 5*k || abs(i.y-a.dragY) > 5*k {
+				return
 			} else if a.dragIndex == a.at {
 				a.toggle()
 			} else if a.dragIndex >= 0 {
@@ -190,7 +199,7 @@ func (d *display) shelf(a *player, i *input, js []jewel, dt float32) {
 	px, py := float32(0), float32(0)
 	if region && a.hovered == a.at {
 		px = clamp((i.x-w*mix(.5, .255, a.lyricsMode))/(h*.32), -1, 1)
-		py = clamp((i.y-h*.36)/(h*.21), -1, 1)
+		py = clamp((i.y-h*mix(.391, .367, a.lyricsMode))/(h*.21), -1, 1)
 	}
 	a.pan = towards(a.pan, px, dt*8)
 	a.tilt = towards(a.tilt, py, dt*8)
@@ -233,19 +242,31 @@ func (d *display) meta(a *player) {
 		return
 	}
 	w, h, k := d.w, d.h, d.k
-	cx := w * .5
-	d.text(t.title, cx, h*.662, 32*k, .5, w*.74, 700, 0, white)
-	d.text(t.artist, cx, h*.716, 16.5*k, .5, w*.74, 400, 0, sub)
+	left := w * .041
+	fade := ease(0, .28, a.reveal)
+	rise := (1 - fade) * 9 * k
+	d.text(t.title, left, h*.833+rise, 28*k, 0, w*.238, 700, 0, alpha(white, fade))
+	d.text(t.artist, left, h*.885+rise, 16*k, 0, w*.235, 400, 0, alpha(sub, fade))
+	if !a.showLyrics && len(a.lines) > 0 {
+		idx := a.line()
+		if pos, _ := a.position(); pos >= a.lines[idx].sec {
+			d.text(a.lines[idx].text, w-35*k, h*.831, 16.5*k, 1, w*.244, 500, 0, alpha(accent, fade))
+		}
+	}
 }
 func (d *display) wave(a *player, i *input) {
 	w, h, k := d.w, d.h, d.k
-	cw := min(w*.554, k*750)
-	y := h * .792
+	cw := min(w*.432-134*k, k*620)
+	y := h * .822
+	if a.focus {
+		cw = min(w*.554, k*750)
+		y = h * .792
+	}
 	left := w*.5 - cw*.5
 	right := left + cw
 	timeNow, dur := a.position()
 	v := float32(timeNow / max(.01, dur))
-	over := i.hit(w*.5, y, cw+8, 55*k)
+	over := i.hit(w*.5, y, cw+8, 44*k)
 	if over && i.pressed {
 		a.drag = "wave"
 	}
@@ -257,13 +278,13 @@ func (d *display) wave(a *player, i *input) {
 			a.drag = ""
 		}
 	}
-	d.text(clock(timeNow), left-19*k, y, 14.5*k, 1, 0, 400, 2, white)
-	d.text(clock(dur), right+19*k, y, 14.5*k, 0, 0, 400, 2, sub)
+	d.text(clock(timeNow), left-12*k, y, 14.5*k, 1, 0, 400, 2, white)
+	d.text(clock(dur), right+12*k, y, 14.5*k, 0, 0, 400, 2, sub)
 	count := int(cw / (4 * k))
 	for j := 0; j < count; j++ {
 		p := float32(j) / float32(count-1)
 		mag := a.peaks.vals[int(p*(bins-1))]
-		bh := max(3*k, mag*33*k)
+		bh := max(3*k, mag*26*k)
 		col := alpha(sub, .35+.18*mag)
 		if p < v {
 			col = accent
@@ -289,8 +310,12 @@ func (d *display) controls(a *player, i *input) {
 		id = "pause"
 	}
 	hot := i.hit(cx, y, 68*k, 68*k)
-	r := (32 + 2*flag(hot)) * k
-	d.glow(cx, y, 160*k, 139*k, alpha(accent, .22+.17*flag(hot)))
+	a.playHot = hot
+	if hot && i.pressed {
+		a.playPress = 1
+	}
+	r := (30 + 2*a.playHover - 2*a.playPress) * k
+	d.glow(cx, y, 160*k, 139*k, alpha(accent, .22+.17*a.playHover))
 	circle(cx, y, r, accent)
 	arc(cx, y, r-.8*k, 1.2*k, 190, 338, alpha(white, .67))
 	arc(cx, y, r+4*k, 1, 0, 360, alpha(accent, .32))
@@ -325,7 +350,11 @@ func (d *display) controls(a *player, i *input) {
 		a.notice(mode[a.mode])
 	}
 	if t := a.current(); t != nil {
-		x := 39 * k
+		x := w * .041
+		y := h * .943
+		if a.focus {
+			y = h * .906
+		}
 		box(x, y-11*k, 49*k, 22*k, 5*k, alpha(accent, .11))
 		rim(x, y-11*k, 49*k, 22*k, 5*k, alpha(accent, .31))
 		d.text(t.format, x+24.5*k, y, 12*k, .5, 0, 600, 1, accent)
@@ -334,7 +363,7 @@ func (d *display) controls(a *player, i *input) {
 			if a.song.depth > 0 {
 				rate = fmt.Sprintf("%d bit   %s", a.song.depth, rate)
 			}
-			d.text(rate, x+60*k, y, 14*k, 0, 0, 400, 2, sub)
+			d.text(rate, x+56*k, y, 14*k, 0, w*.24-54*k, 400, 2, sub)
 		}
 	}
 	eqColor := sub
@@ -352,34 +381,40 @@ func (d *display) controls(a *player, i *input) {
 		i.pressed = false
 	}
 	x := w - 185*k
-	id = "sound"
-	vol := a.vol
-	if a.muted || vol == 0 {
-		id = "mute"
-		vol = 0
-	}
-	if i.button(id, "静音", x, y, k, sub) {
-		a.mute()
-	}
 	left := x + 24*k
 	cw := 76 * k
-	if i.hit(left+cw/2, y, cw+8, 30*k) {
-		if i.pressed {
-			a.drag = "vol"
-		}
-		if i.wheel != 0 {
-			a.setVol(a.vol + i.wheel*.05)
-		}
+	hotVolume := i.hit(x+42*k, y, 124*k, 40*k)
+	if hotVolume && i.wheel != 0 && a.drag == "" {
+		a.nudgeVolume(i.wheel)
 	}
-	if a.drag == "vol" {
+	if i.over(left+cw/2, y, cw+8*k, 36*k) && i.pressed {
+		a.drag = "vol"
+	}
+	dragging := a.drag == "vol"
+	if dragging {
 		a.setVol((i.x - left) / cw)
-		vol = a.vol
-		i.tip = fmt.Sprintf("%.0f%%", vol*100)
-		i.tx = i.x
-		i.ty = y - 31*k
 		if !i.down {
 			a.drag = ""
 		}
+	}
+	if i.over(x, y, 40*k, 40*k) && i.pressed {
+		a.mute()
+		a.volumeUntil = time.Now().Add(time.Second)
+	}
+	vol := a.audibleVolume()
+	id = "sound"
+	if vol == 0 {
+		id = "mute"
+	}
+	i.button(id, "", x, y, k, sub)
+	if !i.blocked && (hotVolume || dragging || (i.tip == "" && time.Now().Before(a.volumeUntil))) {
+		i.tip = fmt.Sprintf("%.0f%%", vol*100)
+		if a.muted {
+			i.tip = "静音  0%"
+		}
+		i.tx = left + cw*vol
+		i.ty = y - 26*k
+		i.volumeTip = true
 	}
 	box(left, y-1.6*k, cw, 3.2*k, 2*k, alpha(white, .22))
 	if vol > 0 {
@@ -480,17 +515,24 @@ func (d *display) render(a *player, i *input, dt float32) {
 		i.blocked = !a.tuning
 		d.equalizer(a, i)
 	}
-	if time.Now().Before(a.until) {
+	if time.Now().Before(a.until) && !i.volumeTip {
 		i.tip = a.message
 		i.tx = d.w / 2
 		i.ty = 95 * d.k
 	}
 	if i.tip != "" && !quiet {
 		sz := 13 * d.k
+		if i.volumeTip {
+			sz = 15 * d.k
+		}
 		tw := d.text(i.tip, 0, 0, sz, .5, 0, 400, 0, rl.Blank) + 24*d.k
 		box(i.tx-tw/2, i.ty-14*d.k, tw, 28*d.k, 10*d.k, alpha(dark, .97))
 		rim(i.tx-tw/2, i.ty-14*d.k, tw, 28*d.k, 10*d.k, alpha(white, .15))
-		d.label(i.tip, i.tx, i.ty, sz, white)
+		if i.volumeTip {
+			d.text(i.tip, i.tx, i.ty, sz, .5, 0, 600, 0, accent)
+		} else {
+			d.label(i.tip, i.tx, i.ty, sz, white)
+		}
 	}
 	if i.hand != a.mouse {
 		if i.hand {

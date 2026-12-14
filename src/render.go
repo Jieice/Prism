@@ -7,10 +7,10 @@ import (
 	"math"
 )
 
-//go:embed stage.fs
+//go:embed shaders/stage.fs
 var stageGL string
 
-//go:embed jewel.fs
+//go:embed shaders/jewel.fs
 var jewelGL string
 
 type C4 = color.RGBA
@@ -93,9 +93,13 @@ type label struct {
 	age int
 }
 type display struct {
+	background                rl.RenderTexture2D
+	cached                    rackKey
+	cacheValid                bool
 	stage, jewel, rack, panel shader
 	white, shadow             rl.Texture2D
 	fonts                     map[textKey]*label
+	slots                     [27]jewel
 	frame                     int
 	w, h, k                   float32
 }
@@ -136,6 +140,9 @@ func (d *display) close() {
 	for _, ft := range d.fonts {
 		rl.UnloadTexture(ft.t)
 	}
+	if d.background.ID != 0 {
+		rl.UnloadRenderTexture(d.background)
+	}
 	rl.UnloadTexture(d.shadow)
 	rl.UnloadTexture(d.white)
 	rl.UnloadShader(d.stage.Shader)
@@ -151,7 +158,13 @@ func (d *display) text(s string, x, y, size, align, width float32, weight, fam i
 	if s == "" {
 		return 0
 	}
-	key := textKey{s, int(size*2 + .5), weight, fam}
+	// 小字以屏幕像素栅格化，避免把细笔画二次缩小。
+	factor := float32(2)
+	if size <= 21 {
+		factor = 1
+		size = max(size, 13)
+	}
+	key := textKey{s, int(size*factor + .5), weight, fam}
 	l, ok := d.fonts[key]
 	if !ok {
 		l = &label{raster(s, key.size, key.weight, key.family), d.frame}
@@ -159,11 +172,11 @@ func (d *display) text(s string, x, y, size, align, width float32, weight, fam i
 	}
 	l.age = d.frame
 	t := l.t
-	w, h := float32(t.Width)/2, float32(t.Height)/2
+	w, h := float32(t.Width)/factor, float32(t.Height)/factor
 	if width > 0 && w > width {
 		r := []rune(s)
 		if len(r) > 2 {
-			return d.text(string(r[:max(1, int(float32(len(r))*width/w)-1)])+"…", x, y, size, align, width, weight, fam, c)
+			return d.text(string(r[:min(len(r)-2, max(1, int(float32(len(r))*width/w)-1))])+"…", x, y, size, align, width, weight, fam, c)
 		}
 	}
 	if c.A > 0 {
@@ -178,5 +191,5 @@ func (d *display) brand(x, y, k float32) {
 		col := []C4{accent, {R: 210, G: 165, B: 110, A: 255}, {R: 246, G: 222, B: 186, A: 255}, white}[i]
 		arc(x, y, r, 2.45*k, 142-float32(i)*13, 438-float32(i)*18, col)
 	}
-	d.text("P R I S M", x+26*k, y-.6*k, 18*k, 0, 0, 700, 1, white)
+	d.text("P R I S M", x+26*k, y-.6*k, 19*k, 0, 0, 700, 1, white)
 }

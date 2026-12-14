@@ -37,14 +37,17 @@ func (a *player) openList() {
 }
 func (a *player) openEQ() {
 	a.tuning = !a.tuning
+	if a.tuning {
+		a.meters = [2]float32{}
+	}
 	a.list = false
 	a.drawer = 0
 	a.drag = ""
 }
 func (a *player) still() float32 { return 1 - a.chrome*a.chrome*(3-2*a.chrome) }
 func (d *display) discSize(a *player) (float32, float32, float32) {
-	s := min(d.w*.319, d.h*(.456+.073*a.still()))
-	return d.w * .247, d.h * (.463 + .061*a.still()), s
+	s := min(d.w*.33, d.h*(.483+.073*a.still()))
+	return d.w * .254, d.h * (.548 + .05*a.still()), s
 }
 func (d *display) platter(a *player, tex rl.Texture2D) {
 	cx, cy, size := d.discSize(a)
@@ -71,19 +74,19 @@ func (d *display) platter(a *player, tex rl.Texture2D) {
 		draw(tex, x-.84*s, y-.79*s, 1.87*s, 1.69*s, white)
 		rl.EndShaderMode()
 	}
-	pitch := .74 + .035*a.tilt
+	pitch := .855 + .042*a.tilt
 	yaw := -.125 + .045*a.pan
-	roll := -.052 + .019*a.pan
+	roll := -.082 + .021*a.pan
 	if appear > 0 {
 		paint(1, cx, cy, size, pitch, yaw, roll, appear)
 	}
 	if settle < 1 {
 		fly := 1 - ease(.29, .72, a.reveal)
-		start := mix(min(d.h*.416, d.w*.252), min(d.h*.395, d.w*.232), a.lyricsMode)
+		start := mix(min(d.h*.527, d.w*.304), min(d.h*.395, d.w*.232), a.lyricsMode)
 		x := mix(d.w*mix(.5, .255, a.lyricsMode)+start*.383, cx, lift) + size*(.145*arch(lift)-.16*fly)
-		y := mix(d.h*mix(.329, .367, a.lyricsMode), cy, lift) - size*(.227*arch(lift)+.23*(1-settle)*lift+.13*fly)
+		y := mix(d.h*mix(.391, .367, a.lyricsMode), cy, lift) - size*(.227*arch(lift)+.23*(1-settle)*lift+.13*fly)
 		scale := mix(start, size, lift) * (1 + .092*arch(lift) + .04*fly)
-		paint(2, x, y, scale, mix(-.044, pitch, lift), mix(.105, yaw, lift), mix(-.033, roll, lift), 1-ease(.91, 1, settle))
+		paint(2, x, y, scale, mix(-.044, pitch, lift), mix(.063, yaw, lift), mix(.021, roll, lift), 1-ease(.91, 1, settle))
 	}
 }
 func (d *display) focusView(a *player, i *input) {

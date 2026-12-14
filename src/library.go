@@ -24,6 +24,8 @@ import (
 )
 
 type track struct {
+	loudness                    float64
+	measured                    bool
 	path, title, artist, format string
 	tex                         rl.Texture2D
 	tint                        [3]float32
@@ -125,14 +127,15 @@ func cover(t *track) (r artResult) {
 	n := min(size, 900)
 	dst := image.NewRGBA(image.Rect(0, 0, n, n))
 	off := src.Bounds().Min.Add(image.Pt((cfg.Width-size)/2, (cfg.Height-size)/2))
-	if size == n {
-		imagedraw.Draw(dst, dst.Bounds(), src, off, imagedraw.Src)
-	} else {
-		for y := range n {
-			for x := range n {
-				dst.Set(x, y, src.At(off.X+x*size/n, off.Y+y*size/n))
-			}
-		}
+	full := dst
+	if size != n {
+		buf, release := coverBuffer(size * size * 4)
+		defer release()
+		full = &image.RGBA{Pix: buf, Stride: 4 * size, Rect: image.Rect(0, 0, size, size)}
+	}
+	imagedraw.Draw(full, full.Bounds(), src, off, imagedraw.Src)
+	if size != n && !shrinkCover(full.Pix, dst.Pix, size, n) {
+		return
 	}
 	var rgb [3]float32
 	var total float32
@@ -153,9 +156,13 @@ func cover(t *track) (r artResult) {
 	r.pixels = dst
 	return
 }
-func artQueue(jobs <-chan *track, results chan<- artResult) {
+func artQueue(jobs <-chan *track, results chan<- artResult, stop <-chan struct{}) {
 	for t := range jobs {
-		results <- cover(t)
+		select {
+		case <-stop:
+			return
+		case results <- cover(t):
+		}
 	}
 }
 func upload(p *image.RGBA) rl.Texture2D {
@@ -224,11 +231,13 @@ func parseLyrics(data []byte) []lyric {
 const bins = 384
 
 type envelope struct {
-	path string
-	vals [bins]float32
+	loudness float64
+	measured bool
+	path     string
+	vals     [bins]float32
 }
 
-func analyze(ctx context.Context, p string, out chan<- envelope) {
+func analyze(ctx context.Context, p string, out chan<- envelope, measure bool) {
 	var e envelope
 	e.path = p
 	s := openAudio(p)
@@ -237,6 +246,10 @@ func analyze(ctx context.Context, p string, out chan<- envelope) {
 	}
 	defer s.close()
 	buf := make([]float32, 8192)
+	var meter *loudnessMeter
+	if measure {
+		meter = newMeter(s.rate)
+	}
 	frames := int(s.length * float64(s.rate))
 	var count [bins]int
 	var sum [bins]float64
@@ -248,6 +261,7 @@ func analyze(ctx context.Context, p string, out chan<- envelope) {
 		if n == 0 {
 			break
 		}
+		meter.feed(buf[:2*n])
 		k := min(bins-1, (i+n/2)*bins/frames)
 		var sq float64
 		for j := 0; j < 2*n; j += 12 {
@@ -266,6 +280,8 @@ func analyze(ctx context.Context, p string, out chan<- envelope) {
 	for i := range bins {
 		e.vals[i] /= peak
 	}
+	e.measured = measure
+	e.loudness = meter.integrated()
 	select {
 	case out <- e:
 	case <-ctx.Done():

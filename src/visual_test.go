@@ -21,7 +21,7 @@ func snap(t *testing.T, name string) {
 	for n, c := range px {
 		dst.SetRGBA(n%int(im.Width), n/int(im.Width), c)
 	}
-	f, err := os.Create(filepath.Join(".work", name+".png"))
+	f, err := os.Create(filepath.Join("../.work", name+".png"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,32 +107,49 @@ func TestVisual(t *testing.T) {
 	if !a.tuning {
 		t.Fatal("open EQ")
 	}
-	frame(&input{x: 660, y: 253, pressed: true})
+	frame(&input{x: 660, y: 220, pressed: true})
 	wait(35)
 	if !a.eq.on {
 		t.Fatal("EQ preset")
 	}
 	snap(t, "eq")
-	if a.eq.gains != profiles[2].gains {
+	frame(&input{x: 885, y: 670, pressed: true})
+	if !a.normalize {
+		t.Fatal("normalization")
+	}
+	frame(&input{x: 885, y: 670, pressed: true})
+	if a.normalize {
+		t.Fatal("normalization off")
+	}
+	for _, pt := range []struct {
+		x   float32
+		idx int
+	}{{468, 1}, {756, 4}, {660, 3}} {
+		frame(&input{x: pt.x, y: 220, pressed: true})
+		if a.eq.gains != profiles[pt.idx].gains {
+			t.Fatal("preset", pt.idx, a.eq)
+		}
+	}
+	if a.eq.gains != profiles[3].gains {
 		t.Fatal("vocal profile")
 	}
-	frame(&input{x: 384, y: 510, pressed: true, down: true})
-	frame(&input{x: 384, y: 410, down: true})
-	frame(&input{x: 384, y: 410, released: true})
+	frame(&input{x: 384, y: 478, pressed: true, down: true})
+	frame(&input{x: 384, y: 378, down: true})
+	frame(&input{x: 384, y: 378, released: true})
 	if a.eq.gains[0] != 6 || a.drag != "" {
 		t.Fatal("gain slider", a.eq)
 	}
-	frame(&input{x: 384, y: 512, wheel: -1})
+	frame(&input{x: 384, y: 480, wheel: -1})
 	if a.eq.gains[0] != 5.5 {
 		t.Fatal("fine adjustment", a.eq)
 	}
 	for _, on := range []bool{false, true} {
-		frame(&input{x: 927, y: 195, pressed: true})
+		frame(&input{x: 927, y: 162, pressed: true})
 		if a.eq.on != on || a.eq.gains[0] != 5.5 {
 			t.Fatal("bypass switch", a.eq)
 		}
 	}
-	frame(&input{x: 961, y: 646, pressed: true})
+	frame(&input{x: 961, y: 615, pressed: true})
 	if a.eq != (equalizer{}) {
 		t.Fatal("reset", a.eq)
 	}
@@ -144,8 +161,8 @@ func TestVisual(t *testing.T) {
 	if a.playing {
 		t.Fatal("pause")
 	}
-	frame(&input{x: 660, y: 655, pressed: true, down: true})
-	frame(&input{x: 660, y: 655, released: true})
+	frame(&input{x: 660, y: 681, pressed: true, down: true})
+	frame(&input{x: 660, y: 681, released: true})
 	if x := a.song.time() / a.song.length; x < .48 || x > .52 {
 		t.Fatal("seek", x)
 	}
@@ -185,11 +202,25 @@ func TestVisual(t *testing.T) {
 	wait(30)
 	frame(&input{x: 660, y: 300, pressed: true, down: true})
 	frame(&input{x: 519, y: 300, down: true})
+	dragProgress := abs(a.offset)
 	frame(&input{x: 513, y: 300, released: true})
+	if a.reveal != dragProgress || dragProgress < .4 {
+		t.Fatal("replayed drag", dragProgress, a.reveal)
+	}
 	if a.at != 2 {
 		t.Fatal("shelf drag")
 	}
-	wait(32)
+	wait(45)
+	frame(&input{x: 550, y: 300, pressed: true, down: true})
+	frame(&input{x: 900, y: 300, down: true})
+	frame(&input{x: 900, y: 300, released: true})
+	if a.at != 1 || a.reveal != 1 {
+		t.Fatal("completed drag restarted", a.at, a.reveal)
+	}
+	wait(2)
+	if a.at != 1 {
+		t.Fatal("extra skip")
+	}
 	for mode := 0; mode < 3; mode++ {
 		a.mode = mode
 		a.selectTrack(len(a.tracks)-1, 0, false)
@@ -216,6 +247,32 @@ func TestVisual(t *testing.T) {
 	if !a.muted {
 		t.Fatal("mute")
 	}
+	a.setVol(.68)
+	a.notice("已添加音乐")
+	for _, tc := range []struct {
+		x, steps float32
+		want     string
+	}{{1207, 1, "69%"}, {1127, -1, "68%"}, {1207, -3, "65%"}, {1207, 0, "65%"}, {1207, 100, "100%"}, {1127, -120, "0%"}, {1127, 1, "1%"}} {
+		in := &input{x: tc.x, y: 750, wheel: tc.steps}
+		frame(in)
+		if !in.volumeTip || in.tip != tc.want || in.tx < 1150 || in.tx > 1233 {
+			t.Fatal("volume tooltip", tc, *in)
+		}
+	}
+	a.until = time.Time{}
+	a.nudgeVolume(1)
+	in := &input{}
+	frame(in)
+	if in.tip != "2%" {
+		t.Fatal("keyboard volume", *in)
+	}
+	a.volumeUntil = time.Now().Add(-time.Second)
+	in = &input{}
+	frame(in)
+	if in.volumeTip {
+		t.Fatal("stuck tooltip")
+	}
+	a.mute()
 	a.mode = 0
 	rl.SetWindowSize(840, 570)
 	wait(102)
@@ -223,6 +280,12 @@ func TestVisual(t *testing.T) {
 		t.Fatal("resize", d.w, d.h)
 	}
 	snap(t, "compact")
+	in = &input{x: 732, y: 516, wheel: 1}
+	frame(in)
+	if in.tip != "1%" || a.muted {
+		t.Fatal("compact mute wheel", *in)
+	}
+	volume(0)
 	frame(&input{x: 420, y: 196, pressed: true, down: true})
 	frame(&input{x: 420, y: 114, down: true})
 	frame(&input{x: 420, y: 114, released: true})
@@ -236,7 +299,7 @@ func TestVisual(t *testing.T) {
 		t.Fatal("restore compact")
 	}
 	before := len(a.tracks)
-	a.add([]string{".work/samples"})
+	a.add([]string{"../.work/samples"})
 	deadline := time.Now().Add(3 * time.Second)
 	for len(a.tracks) == before && time.Now().Before(deadline) {
 		frame(&input{})

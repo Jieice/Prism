@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	rl "github.com/gen2brain/raylib-go/raylib"
+	"math"
 	"math/rand/v2"
 	"sort"
 	"strings"
@@ -11,6 +12,18 @@ import (
 )
 
 type player struct {
+	volumeUntil                                                                    time.Time
+	metering                                                                       bool
+	output                                                                         endpoint
+	exclusive, normalize                                                           bool
+	meters                                                                         [2]float32
+	held                                                                           []jewel
+	sleeping                                                                       bool
+	stopArt                                                                        chan struct{}
+	asleepAt                                                                       float64
+	artRevision                                                                    int
+	playHover, playPress                                                           float32
+	playHot                                                                        bool
 	previous, distance                                                             int
 	previousAngle, journey, towardDeck, speed, console, dragY, liftByHand, startDB float32
 	shownGain                                                                      bands
@@ -50,7 +63,8 @@ type player struct {
 
 func newPlayer() *player {
 	a := &player{previous: -1, hover: map[int]float32{}, chrome: 1, lift: 1, seen: map[string]int{}, vol: .68, at: -1, hovered: -1, results: make(chan envelope, 1), jobs: make(chan *track, 12), arts: make(chan artResult, 3), files: make(chan []string, 8), hue: [3]float32{.39, .22, .45}}
-	go artQueue(a.jobs, a.arts)
+	a.stopArt = make(chan struct{})
+	go artQueue(a.jobs, a.arts, a.stopArt)
 	volume(a.vol)
 	return a
 }
@@ -124,7 +138,9 @@ func (a *player) selectTrack(idx, step int, resume bool) {
 		a.previous = -1
 	}
 	if a.previous >= 0 {
-		step = idx - a.previous
+		if wrap(a.previous+step, len(a.tracks)) != idx || absInt(step) != 1 {
+			step = idx - a.previous
+		}
 		if step > len(a.tracks)/2 {
 			step -= len(a.tracks)
 		} else if -step > len(a.tracks)/2 {
@@ -141,19 +157,21 @@ func (a *player) selectTrack(idx, step int, resume bool) {
 	a.at = idx
 	t := a.current()
 	a.song = openAudio(t.path)
-	a.lines = lyrics(t.path)
+	a.lines = nil
+	a.asleepAt = 0
 	a.peaks = envelope{}
 	a.reveal = 0
 	a.rotation = 0
 	a.row = 0
 	a.offset = 0
+	a.held = nil
 	if a.song == nil {
 		a.notice("无法读取这首歌，试试其他曲目")
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	a.cancel = cancel
-	go analyze(ctx, t.path, a.results)
+	if !a.sleeping || a.normalize {
+		a.prepareView()
+	}
 	if resume {
 		a.toggle()
 	}
@@ -176,7 +194,13 @@ func (a *player) toggle() {
 		a.song.seek(0)
 	}
 	a.applyEQ()
-	a.playing = a.song.play()
+	a.applyLevel()
+	a.playing = a.song.route(a.output, a.exclusive)
+	if !a.playing && a.exclusive {
+		a.exclusive = false
+		a.playing = a.song.route(a.output, false)
+		a.notice("独占不可用或采样率不匹配，已切回共享")
+	}
 	if !a.playing {
 		a.notice("请检查系统音频输出设备")
 	}
@@ -210,7 +234,25 @@ func (a *player) seek(v float64) {
 		a.notice("无法跳转到这个位置")
 	}
 }
-func (a *player) setVol(v float32) { a.vol = clamp(v, 0, 1); a.muted = false; volume(a.vol) }
+func (a *player) setVol(v float32) {
+	a.vol = clamp(v, 0, 1)
+	a.muted = false
+	volume(a.vol)
+	a.volumeUntil = time.Now().Add(time.Second)
+}
+func (a *player) audibleVolume() float32 {
+	if a.muted {
+		return 0
+	}
+	return a.vol
+}
+func (a *player) nudgeVolume(steps float32) {
+	if a.muted && steps <= 0 {
+		a.volumeUntil = time.Now().Add(time.Second)
+		return
+	}
+	a.setVol(a.audibleVolume() + steps/100)
+}
 func (a *player) mute() {
 	if a.vol == 0 {
 		a.setVol(.55)
@@ -260,8 +302,29 @@ func (a *player) update(dt float32) {
 	case e := <-a.results:
 		if t := a.current(); t != nil && t.path == e.path {
 			a.peaks = e
+			if e.measured {
+				t.measured, t.loudness = true, e.loudness
+				a.applyLevel()
+			}
 		}
 	default:
+	}
+	if a.playing {
+		if a.song.time() >= a.song.length {
+			if a.mode == 1 && !a.shuffle && a.at == len(a.tracks)-1 {
+				a.toggle()
+				a.seek(0)
+			} else {
+				a.step(1, true)
+			}
+		}
+	}
+	if on := a.tuning && !a.sleeping; on != a.metering {
+		setMeter(on)
+		a.metering = on
+	}
+	if a.sleeping {
+		return
 	}
 	select {
 	case r := <-a.arts:
@@ -277,6 +340,7 @@ func (a *player) update(dt float32) {
 			t.loading = false
 		}
 		t.tint = r.tint
+		a.artRevision++
 	default:
 	}
 	if a.frame-a.lastCleanup >= 60 {
@@ -288,18 +352,17 @@ func (a *player) update(dt float32) {
 			}
 		}
 	}
-	if a.playing {
-		if a.song.time() >= a.song.length {
-			if a.mode == 1 && !a.shuffle && a.at == len(a.tracks)-1 {
-				a.toggle()
-				a.seek(0)
-			} else {
-				a.step(1, true)
-			}
+	if a.tuning {
+		levels := meterLevels()
+		for j, v := range levels {
+			target := clamp((20*float32(math.Log10(float64(max(v, .001))))+40)/40, 0, 1)
+			a.meters[j] = towards(a.meters[j], target, dt*mix(5, 24, flag(target > a.meters[j])))
 		}
 	}
-	a.speed = towards(a.speed, flag(a.playing), dt*5)
-	a.rotation += a.speed * dt * 1.23
+	a.playHover = towards(a.playHover, flag(a.playHot), dt*16)
+	a.playPress = towards(a.playPress, 0, dt*13)
+	a.speed = towards(a.speed, flag(a.playing), dt*mix(3.6, 5.3, flag(a.playing)))
+	a.rotation += a.speed * dt * (2 * 3.14159265 * 100 / 180)
 	if a.rotation > 6.283185 {
 		a.rotation -= 6.283185
 	}
@@ -319,7 +382,10 @@ func (a *player) update(dt float32) {
 	if a.drag != "deck" {
 		a.offset = towards(a.offset, 0, dt*10)
 	}
-	a.reveal = min(1, a.reveal+dt/1.50)
+	if a.offset == 0 && a.drag != "deck" {
+		a.held = nil
+		a.reveal = min(1, a.reveal+dt/1.36)
+	}
 	if a.reveal == 1 {
 		a.previous = -1
 		a.distance = 0
@@ -348,8 +414,8 @@ func (a *player) update(dt float32) {
 	}
 	a.lyricsMode = towards(a.lyricsMode, flag(a.showLyrics), dt*11)
 	a.drawer = towards(a.drawer, flag(a.list), dt*14)
-	park := !a.playing || a.journey < .79 || a.reveal < .77
-	a.lift = towards(a.lift, flag(park), dt*8)
+	park := !a.playing || a.journey < .765 || a.reveal < .77
+	a.lift = clamp(a.lift+(2*flag(park)-1)*dt*mix(1.72, 3.45, flag(park)), 0, 1)
 	if a.focus || a.showLyrics {
 		row := float32(a.line())
 		if abs(a.row-row) > 2 {
@@ -372,6 +438,7 @@ func (a *player) close() {
 	if a.cancel != nil {
 		a.cancel()
 	}
+	setMeter(false)
 	exitAudio()
 	a.song.close()
 	for _, t := range a.tracks {
@@ -379,5 +446,78 @@ func (a *player) close() {
 			rl.UnloadTexture(t.tex)
 		}
 	}
+	close(a.stopArt)
 	close(a.jobs)
+}
+
+func (a *player) prepareView() {
+	if a.song == nil {
+		return
+	}
+	t := a.current()
+	if !a.sleeping && a.lines == nil {
+		a.lines = lyrics(t.path)
+	}
+	measure := a.normalize && !t.measured
+	if !measure && (a.sleeping || a.peaks.path == t.path) {
+		return
+	}
+	if a.cancel != nil {
+		a.cancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.cancel = cancel
+	go analyze(ctx, t.path, a.results, measure)
+}
+func (a *player) sleep(on bool) {
+	if a.sleeping == on {
+		return
+	}
+	a.sleeping = on
+	pos, _ := a.position()
+	if on {
+		a.drag = ""
+		a.offset = 0
+		a.liftByHand = 0
+		a.held = nil
+		a.asleepAt = pos
+		if t := a.current(); a.cancel != nil && (!a.normalize || t == nil || t.measured) {
+			a.cancel()
+		}
+		for len(a.jobs) > 0 {
+			select {
+			case t := <-a.jobs:
+				t.loading = false
+			default:
+				return
+			}
+		}
+		return
+	}
+	a.prepareView()
+	a.rotation = float32(math.Mod(float64(a.rotation)+(pos-a.asleepAt)*(2*math.Pi*100/180), 2*math.Pi))
+	a.speed = flag(a.playing)
+	a.reveal = 1
+	a.previous = -1
+	a.row = float32(a.line())
+}
+
+func (a *player) switchOutput(out endpoint, exclusive bool) {
+	resume := a.playing
+	last := a.output
+	if resume {
+		a.toggle()
+	}
+	exitAudio()
+	a.output, a.exclusive = out, exclusive
+	if resume {
+		a.toggle()
+		if !a.playing && out.id != last.id {
+			a.output, a.exclusive = last, false
+			a.toggle()
+			if a.playing {
+				a.notice("设备不可用，已恢复之前的输出")
+			}
+		}
+	}
 }

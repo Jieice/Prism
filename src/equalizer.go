@@ -19,8 +19,10 @@ var profiles = []struct {
 	gains bands
 }{
 	{"原声", bands{}},
+	{"桌面音箱", bands{0, -2, 0, 0, 1.5, 0}},
 	{"暖声", bands{2, 1.5, .5, 0, -1, -1.5}},
 	{"人声", bands{-1.5, -1, 0, 1.5, 2, .5}},
+	{"耳机", bands{1, 1, 0, 0, -2, 0}},
 	{"低音", bands{4, 2, -.5, -1, .5, .5}},
 	{"通透", bands{.5, -1, -1.5, .5, 1, 2.5}},
 }
@@ -79,7 +81,7 @@ func (a *player) applyEQ() {
 }
 func (d *display) equalizer(a *player, i *input) {
 	k := min(d.k, d.h/631)
-	w, h := 710*k, 502*k
+	w, h := 710*k, 564*k
 	f := ease(0, 1, a.console)
 	x, y := (d.w-w)/2, (d.h-h)/2+40*k*(1-f)
 	if a.tuning && i.pressed && !i.over(x+w/2, y+h/2, w, h) {
@@ -99,7 +101,10 @@ func (d *display) equalizer(a *player, i *input) {
 	Y := func(v float32) float32 { return y + v*k }
 	icon("eq", X(42), Y(40), 1.14*k, accent)
 	d.text("调音台", X(66), Y(40), 20*k, 0, 0, 600, 0, white)
-	d.text("S T E R E O    /    E Q", X(149), Y(42), 11*k, 0, 0, 500, 2, alpha(accent, .69))
+	d.text("S T E R E O", X(149), Y(42), 12*k, 0, 0, 500, 2, alpha(accent, .75))
+	for channel, level := range a.meters {
+		d.meter(X(316+float32(channel)*121), Y(56), k, level, []string{"L", "R"}[channel])
+	}
 	if i.button("close", "", X(673), Y(40), k, sub) {
 		a.back()
 		return
@@ -107,7 +112,7 @@ func (d *display) equalizer(a *player, i *input) {
 	change := false
 	if i.hit(X(578), Y(40), 123*k, 39*k) && i.pressed {
 		if a.eq.gains == (bands{}) {
-			a.eq.gains = profiles[1].gains
+			a.eq.gains = profiles[2].gains
 		}
 		a.eq.on = !a.eq.on
 		change = true
@@ -124,9 +129,9 @@ func (d *display) equalizer(a *player, i *input) {
 	box(X(592), Y(30), 38*k, 20*k, 10*k, switchCol)
 	circle(X(602+18*flag(a.eq.on)), Y(40), 7.5*k, knobCol)
 	for j, profile := range profiles {
-		xx := X(97 + 129*float32(j))
+		xx := X(79 + 92*float32(j))
 		yy := Y(96)
-		hot := i.hit(xx, yy, 124*k, 40*k)
+		hot := i.hit(xx, yy, 89*k, 40*k)
 		if hot && i.pressed {
 			if j == 0 {
 				a.eq.on = false
@@ -144,10 +149,10 @@ func (d *display) equalizer(a *player, i *input) {
 			col = accent
 		}
 		if hot || on {
-			box(xx-60*k, yy-17*k, 120*k, 34*k, 9*k, alpha(col, .105))
-			rim(xx-60*k, yy-17*k, 120*k, 34*k, 9*k, alpha(col, .218))
+			box(xx-43*k, yy-17*k, 86*k, 34*k, 9*k, alpha(col, .105))
+			rim(xx-43*k, yy-17*k, 86*k, 34*k, 9*k, alpha(col, .218))
 		}
-		d.label(profile.name, xx, yy, 15*k, col)
+		d.label(profile.name, xx, yy, 14.5*k, col)
 	}
 	rate := 44100
 	if a.song != nil {
@@ -240,6 +245,67 @@ func (d *display) equalizer(a *player, i *input) {
 		a.applyEQ()
 	}
 	d.label("重置", X(644), Y(475), 14*k, accent)
+	line(X(33), Y(498), X(677), Y(498), 1, alpha(white, .13))
+	button := func(x, width float32, name, tip string, on bool) bool {
+		cx, cy := X(x), Y(528)
+		hot := i.hit(cx, cy, width*k, 39*k)
+		tone := sub
+		if on {
+			tone = accent
+		}
+		if hot {
+			tone = white
+			i.tip, i.tx, i.ty = tip, cx, cy-37*k
+		}
+		box(cx-width*k/2, cy-17*k, width*k, 34*k, 9*k, alpha(tone, .058+.08*flag(on || hot)))
+		rim(cx-width*k/2, cy-17*k, width*k, 34*k, 9*k, alpha(tone, .12+.13*flag(on)))
+		d.text(name, cx, cy, 14*k, .5, width*k-12*k, 500, 0, tone)
+		return hot && i.pressed
+	}
+	name := a.output.name
+	if name == "" {
+		name = "系统默认"
+	}
+	tip := name + "，点击切换设备"
+	if a.playing && a.exclusive {
+		tip = fmt.Sprintf("独占输出 %g kHz，点击切换设备", float64(streamRate())/1000)
+	}
+	if button(162, 258, "输出   "+name, tip, a.output.id != "") {
+		devices := outputs()
+		next := 0
+		for j, dev := range devices {
+			if a.output.id == dev.id {
+				next = (j + 1) % len(devices)
+				break
+			}
+		}
+		a.switchOutput(devices[next], a.exclusive)
+	}
+	mode := "共享输出"
+	if a.exclusive {
+		mode = "独占输出"
+	}
+	if button(377, 145, mode, "独占可能影响其他程序发声，暂停时释放", a.exclusive) {
+		a.switchOutput(a.output, !a.exclusive)
+	}
+	level := "响度均衡   关"
+	if a.normalize {
+		level = "响度均衡   开"
+		if t := a.current(); t != nil {
+			if !t.measured {
+				level = "响度分析中"
+			} else {
+				level = fmt.Sprintf("响度均衡   %.1f dB", 20*math.Log10(float64(attenuation(t.loudness))))
+			}
+		}
+	}
+	if button(570, 214, level, "只衰减高于 −14 LUFS 的曲目", a.normalize) {
+		a.normalize = !a.normalize
+		a.applyLevel()
+		if a.normalize {
+			a.prepareView()
+		}
+	}
 }
 func (d *display) curve(x, y, k float32, a *player, rate int) {
 	x += 33 * k
@@ -284,4 +350,24 @@ func (d *display) curve(x, y, k float32, a *player, rate int) {
 		circle(xx, yy, 4*k, accent)
 		circle(xx, yy, 2*k, dark)
 	}
+}
+
+func (d *display) meter(x, y, k, level float32, label string) {
+	for j := 0; j <= 20; j++ {
+		phi := (218 + 104*float64(j)/20) * math.Pi / 180
+		u, v := float32(math.Cos(phi)), float32(math.Sin(phi))
+		shade := alpha(accent, .65)
+		if j > 16 {
+			shade = C4{R: 226, G: 118, B: 73, A: 255}
+		}
+		length := float32(3)
+		if j%5 == 0 {
+			length = 6
+		}
+		line(x+u*39*k, y+v*39*k, x+u*(39+length)*k, y+v*(39+length)*k, 1.3*k, shade)
+	}
+	phi := (218 + 104*float64(level)) * math.Pi / 180
+	line(x, y, x+float32(math.Cos(phi))*38*k, y+float32(math.Sin(phi))*38*k, 1.8*k, white)
+	circle(x, y, 4*k, accent)
+	d.text(label, x+44*k, y-6*k, 13*k, .5, 0, 500, 2, sub)
 }

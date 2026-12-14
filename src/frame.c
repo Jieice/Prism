@@ -32,7 +32,27 @@ void setCinema(void* win,int on){
     DwmSetWindowAttribute(h,33,&corners,sizeof(corners));
     SetWindowPos(h,NULL,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOACTIVATE|SWP_NOZORDER|SWP_FRAMECHANGED);
 }
-void idleWait(int ms){MsgWaitForMultipleObjectsEx(0,NULL,ms,QS_ALLINPUT,MWMO_INPUTAVAILABLE);}
+HANDLE endEvent;
+void idleWait(int ms){
+    MsgWaitForMultipleObjectsEx(endEvent ? 1 : 0,&endEvent,ms,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+}
+// 只在不透明前台窗口完整覆盖客户区时停画，部分可见时继续显示。
+int covered(void *win){
+    HWND h=win, top=GetForegroundWindow();
+    if(!top || h==top || !IsWindowVisible(top) || IsIconic(top))return 0;
+    if(GetWindowLongPtrW(top,GWL_EXSTYLE)&(WS_EX_LAYERED|WS_EX_TRANSPARENT))return 0;
+    RECT target,bounds;
+    if(!GetClientRect(h,&target))return 0;
+    MapWindowPoints(h,NULL,(POINT*)&target,2);
+    if(FAILED(DwmGetWindowAttribute(top,DWMWA_EXTENDED_FRAME_BOUNDS,&bounds,sizeof(bounds))))return 0;
+    if(!IsZoomed(top))InflateRect(&bounds,-8,-8);
+    if(bounds.left>target.left || bounds.top>target.top || bounds.right<target.right || bounds.bottom<target.bottom)return 0;
+    HRGN area=CreateRectRgn(0,0,0,0);
+    if(!area)return 0;
+    int shape=GetWindowRgn(top,area);
+    DeleteObject(area);
+    return shape==ERROR;
+}
 static uint16_t *dropped;
 uint16_t* takeDrop(void){uint16_t *ret=dropped;dropped=NULL;return ret;}
 static LRESULT CALLBACK handle(HWND h,UINT m,WPARAM w,LPARAM l){
@@ -83,6 +103,7 @@ static LRESULT CALLBACK handle(HWND h,UINT m,WPARAM w,LPARAM l){
 void setupFrame(void *win){
     HWND h=win;
     cinema=0;
+    if(!endEvent)endEvent=CreateEventW(NULL,FALSE,FALSE,NULL);
     DragAcceptFiles(h,TRUE);
     prev=(WNDPROC)SetWindowLongPtrW(h,GWLP_WNDPROC,(LONG_PTR)handle);
     SetWindowLongPtrW(h,GWL_STYLE,GetWindowLongPtrW(h,GWL_STYLE)|WS_THICKFRAME|WS_MAXIMIZEBOX|WS_MINIMIZEBOX|WS_SYSMENU);

@@ -54,7 +54,7 @@ func TestDemo(t *testing.T) {
 	cmd := exec.Command("ffmpeg", "-loglevel", "error", "-y",
 		"-f", "rawvideo", "-pix_fmt", "rgba", "-s", fmt.Sprintf("%dx%d", mw, mh), "-r", fmt.Sprint(fps), "-i", "pipe:0",
 		"-an", "-vf", "scale='min(iw,1920)':-2:flags=lanczos", "-c:v", "libx264", "-preset", "veryfast", "-threads", "4",
-		"-crf", "15", "-pix_fmt", "yuv420p", "-movflags", "+faststart", ".work/Prism.mp4")
+		"-crf", "15", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "../.work/Prism.mp4")
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	cmd.Stderr = os.Stderr
 	pipe, err := cmd.StdinPipe()
@@ -77,13 +77,21 @@ func TestDemo(t *testing.T) {
 		i := &input{x: w * .5, y: h * .68}
 		switch {
 		case n >= 13 && n <= 26:
-			i.x = w * .792
-			i.y = h * .38
+			i.x = w * .827
+			i.y = h * .47
 			i.down = n == 25
 			i.pressed = n == 25
 			i.released = n == 26
-		case n == 86:
-			a.step(-1, false)
+		case n >= 80 && n <= 104:
+			i.x = w*.412 + min(h*.32, 260*k)*ease(80, 104, float32(n))
+			i.y = h * .38
+			i.pressed = n == 80
+			i.down = n < 104
+			i.released = n == 104
+		case n == 105:
+			if a.at != 0 || a.reveal < .96 {
+				t.Fatal("drag replay", a.at, a.reveal)
+			}
 			a.seek(63)
 		case n >= 145 && n <= 160:
 			i.x = w * .431
@@ -98,11 +106,11 @@ func TestDemo(t *testing.T) {
 			a.openEQ()
 		case n == 325:
 			i.x = w * .5
-			i.y = h*.5 - 155*k
+			i.y = h*.5 - 186*k
 			i.pressed = true
 		case n >= 347 && n <= 371:
 			i.x = w*.5 - 265*k
-			i.y = h*.5 + 94*k - 69*k*ease(347, 370, float32(n))
+			i.y = h*.5 + 63*k - 69*k*ease(347, 370, float32(n))
 			i.pressed = n == 347
 			i.down = n <= 370
 			i.released = n == 371

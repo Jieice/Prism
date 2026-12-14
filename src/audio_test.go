@@ -13,7 +13,7 @@ import (
 func TestSound(t *testing.T) {
 	defer exitAudio()
 	volume(0)
-	for _, dir := range []string{musicDir(), ".work/samples"} {
+	for _, dir := range []string{musicDir(), "../.work/samples"} {
 		files, _ := os.ReadDir(dir)
 		for _, f := range files {
 			ext := strings.ToLower(filepath.Ext(f.Name()))

@@ -68,9 +68,9 @@ func (a *player) keys() bool {
 				a.step(step, false)
 			}
 		case rl.KeyUp:
-			a.setVol(a.vol + .05)
+			a.nudgeVolume(1)
 		case rl.KeyDown:
-			a.setVol(a.vol - .05)
+			a.nudgeVolume(-1)
 		}
 	}
 	return event
@@ -123,24 +123,45 @@ func main() {
 	shown := false
 	animateUntil := then.Add(2 * time.Second)
 	var previous rl.Vector2
+	var nextProbe time.Time
+	occluded := false
 	for !rl.WindowShouldClose() && !a.exit {
 		now := time.Now()
 		dt := clamp(float32(now.Sub(then).Seconds()), .001, .07)
 		then = now
 		p := rl.GetMousePosition()
 		inputEvent := a.keys() || p != previous || rl.IsMouseButtonPressed(0) || rl.IsMouseButtonReleased(0) || rl.GetMouseWheelMove() != 0 || rl.IsWindowResized()
-		event := inputEvent || len(a.arts) > 0 || len(a.files) > 0 || len(a.results) > 0
+		minimized := rl.IsWindowMinimized()
+		if hidden || !shown || rl.IsWindowFocused() || inputEvent {
+			occluded = false
+			nextProbe = time.Time{}
+		} else if !minimized && !now.Before(nextProbe) {
+			occluded = covered()
+			nextProbe = now.Add(250 * time.Millisecond)
+		}
+		asleep := minimized || occluded
+		wake := a.sleeping && !asleep
+		a.sleep(asleep)
+		event := wake || inputEvent || len(a.arts) > 0 || len(a.files) > 0 || len(a.results) > 0
 		if inputEvent {
 			a.activity = now
 		}
 		previous = p
 		a.update(dt)
-		if rl.IsWindowMinimized() {
-			idleWait(72)
+		if asleep {
+			// 歌曲结束由音频回调唤醒。最小化后只需偶尔检查新增文件。
+			delay := 250
+			if minimized && !a.normalize {
+				delay = 1000
+			}
+			if len(a.files) > 0 {
+				delay = 0
+			}
+			idleWait(delay)
 			rl.PollInputEvents()
 			continue
 		}
-		if event || a.playing || a.drag != "" || now.Before(a.until) || a.reveal < 1 || a.journey != flag(a.focus) || a.console != flag(a.tuning) || a.speed != flag(a.playing) || (a.focus && a.lift != flag(!a.playing)) || (a.chrome > 0 && a.chrome < 1) {
+		if event || a.playing || a.drag != "" || now.Before(a.until) || now.Before(a.volumeUntil) || a.reveal < 1 || a.journey != flag(a.focus) || a.console != flag(a.tuning) || a.speed != flag(a.playing) || (a.focus && a.lift != flag(!a.playing)) || (a.chrome > 0 && a.chrome < 1) {
 			animateUntil = now.Add(820 * time.Millisecond)
 		}
 		if now.After(animateUntil) {

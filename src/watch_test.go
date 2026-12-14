@@ -9,14 +9,14 @@ import (
 )
 
 func TestWatch(t *testing.T) {
-	folder, err := os.MkdirTemp(".work", "watch-")
+	folder, err := os.MkdirTemp("../.work", "watch-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	ch := make(chan []string, 4)
 	go watch(folder, ch)
 	time.Sleep(180 * time.Millisecond)
-	data, err := os.ReadFile(".work/samples/测试 wav.wav")
+	data, err := os.ReadFile("../.work/samples/测试 wav.wav")
 	if err != nil {
 		t.Skip("test fixture absent")
 	}

@@ -7,11 +7,11 @@ go mod download
 if ($LASTEXITCODE) {throw 'go mod download failed'}
 $lib = go list -m -f '{{.Dir}}' github.com/gen2brain/raylib-go/raylib
 New-Item -ItemType Directory -Force '.work/include' | Out-Null
-foreach ($item in 'miniaudio.h','dr_wav.h','dr_flac.h','dr_mp3.h','stb_vorbis.c') {
+foreach ($item in 'miniaudio.h','dr_wav.h','dr_flac.h','dr_mp3.h','stb_vorbis.c','stb_image_resize2.h') {
     Copy-Item -LiteralPath "$lib/external/$item" -Destination '.work/include/' -Force
 }
 if (Test-Path tools/prism.rc) {
-    windres -I tools -i tools/prism.rc -O coff -o resource_windows_amd64.syso
+    windres -I tools -i tools/prism.rc -O coff -o src/resource_windows_amd64.syso
     if ($LASTEXITCODE) {throw 'windres failed'}
 }
 if ($Prepare) {return}
@@ -23,9 +23,9 @@ if ($Test) {
             if ($LASTEXITCODE) {throw 'Fixture generation failed'}
         }
     }
-    go test -count=1 -v .
+    go test -count=1 -v ./src
     if ($LASTEXITCODE) {throw 'Tests failed'}
 }
-go build -trimpath -ldflags '-s -w -H=windowsgui -extldflags=-static' -o $OutputName .
+go build -trimpath -ldflags '-s -w -H=windowsgui -extldflags=-static' -o $OutputName ./src
 if ($LASTEXITCODE) {throw 'Build failed'}
 Get-Item -LiteralPath $OutputName | Select-Object FullName,Length

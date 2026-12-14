@@ -1,14 +1,24 @@
 package main
 
-import rl "github.com/gen2brain/raylib-go/raylib"
+import (
+	rl "github.com/gen2brain/raylib-go/raylib"
+	"math"
+)
 
 func icon(id string, x, y, k float32, col C4) {
+	x, y = float32(math.Round(float64(x))), float32(math.Round(float64(y)))
+	k = max(.97, k)
+	thickness := max(2, float32(math.Round(float64(1.86*k))))
+	snap := func(p float32) float32 { return float32(math.Round(float64(p*k-thickness/2))) + thickness/2 }
 	stroke := func(p ...float32) {
-		for i := 0; i+3 < len(p); i += 2 {
-			line(x+p[i]*k, y+p[i+1]*k, x+p[i+2]*k, y+p[i+3]*k, 1.85*k, col)
-			circle(x+p[i+2]*k, y+p[i+3]*k, .9*k, col)
+		for j := range p {
+			p[j] = snap(p[j])
 		}
-		circle(x+p[0]*k, y+p[1]*k, .9*k, col)
+		for i := 0; i+3 < len(p); i += 2 {
+			line(x+p[i], y+p[i+1], x+p[i+2], y+p[i+3], thickness, col)
+			circle(x+p[i+2], y+p[i+3], thickness/2, col)
+		}
+		circle(x+p[0], y+p[1], thickness/2, col)
 	}
 	switch id {
 	case "focus":
@@ -22,7 +32,7 @@ func icon(id string, x, y, k float32, col C4) {
 			xx := float32(j-1) * 7
 			stroke(xx, -8, xx, h-3)
 			stroke(xx, h+3, xx, 8)
-			arc(x+xx*k, y+h*k, 2.2*k, 1.55*k, 0, 360, col)
+			arc(x+xx*k, y+h*k, 2.2*k, thickness, 0, 360, col)
 		}
 	case "plus":
 		stroke(-6, 0, 6, 0)
@@ -33,7 +43,7 @@ func icon(id string, x, y, k float32, col C4) {
 	case "min":
 		stroke(-6, 0, 6, 0)
 	case "max":
-		rim(x-5*k, y-5*k, 10*k, 10*k, 1.2*k, col)
+		stroke(-5, -5, 5, -5, 5, 5, -5, 5, -5, -5)
 	case "list":
 		for i := -1; i <= 1; i++ {
 			j := float32(i) * 6
@@ -47,8 +57,8 @@ func icon(id string, x, y, k float32, col C4) {
 	case "sound", "mute":
 		stroke(-9, -3, -5, -3, 1, -8, 1, 8, -5, 3, -9, 3, -9, -3)
 		if id == "sound" {
-			arc(x, y, 6.2*k, 1.7*k, -42, 42, col)
-			arc(x, y, 10.5*k, 1.7*k, -46, 46, col)
+			arc(x, y, 6.2*k, thickness, -42, 42, col)
+			arc(x, y, 10.5*k, thickness, -46, 46, col)
 		} else {
 			stroke(5, -3, 11, 3)
 			stroke(5, 3, 11, -3)
@@ -87,12 +97,12 @@ func icon(id string, x, y, k float32, col C4) {
 		stroke(-9, 5, 9, 5, 6, 2)
 		stroke(9, 5, 6, 8)
 	case "disc":
-		arc(x, y, 8.3*k, 1.55*k, 0, 360, col)
+		arc(x, y, 8.3*k, thickness, 0, 360, col)
 		arc(x, y, 2*k, 1.45*k, 0, 360, col)
 		arc(x, y, 5.4*k, 1.3*k, 196, 255, col)
 		arc(x, y, 5.4*k, 1.3*k, 16, 75, col)
 	case "lyrics":
-		rim(x-8*k, y-8*k, 16*k, 14*k, 3*k, col)
+		stroke(-3, 6, -6, 6, -8, 4, -8, -6, -6, -8, 6, -8, 8, -6, 8, 4, 6, 6, 1, 6)
 		stroke(-4, -3, 4, -3)
 		stroke(-4, 1, 1, 1)
 		stroke(-3, 6, -4, 9, 1, 6)
