@@ -2,7 +2,7 @@
 
 在木架上挑一张唱片，往上一提，黑胶就会滑出封套，落上转盘。Prism 是一款 Windows 本地音乐播放器，整个程序约 5 MiB，双击就能听。
 
-**[下载 Prism.exe](https://github.com/Jieice/Prism/releases/latest/download/Prism.exe)**　·　[下载 14.5 秒实机演示](https://github.com/Jieice/Prism/releases/download/v2.1.0/Prism.mp4)　·　[版本说明与校验值](https://github.com/Jieice/Prism/releases/latest)
+**[下载 Prism.exe](https://github.com/Jieice/Prism/releases/latest/download/Prism.exe)**　·　[版本说明与校验值](https://github.com/Jieice/Prism/releases/latest)
 
 ![在唱片架上切换封套，上提黑胶进入全屏唱机](docs/preview.webp)
 
