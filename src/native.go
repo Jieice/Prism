@@ -2,7 +2,7 @@ package main
 
 /*
 #cgo CFLAGS: -I${SRCDIR}/../.work/include -O2
-#cgo LDFLAGS: -lcomdlg32 -lshell32 -lgdi32 -ldwmapi
+#cgo LDFLAGS: -lcomdlg32 -lshell32 -lgdi32 -ldwmapi -lruntimeobject -luuid -lole32
 #include "native.h"
 #include "stb_image_resize2.h"
 */
@@ -166,3 +166,128 @@ func streamRate() int                 { return int(C.streamRate()) }
 func setGain(g float32, instant bool) { C.adjustGain(C.float(g), C.int(flag(instant))) }
 func meterLevels() (v [2]float32)     { C.meterLevels((*C.float)(&v[0])); return }
 func setMeter(on bool)                { C.setMeter(C.int(flag(on))) }
+
+func exportPath() string {
+	var path [32768]uint16
+	if C.saveList(rl.GetWindowHandle(), (*C.uint16_t)(&path[0]), 32768) == 0 {
+		return ""
+	}
+	return syscall.UTF16ToString(path[:])
+}
+
+func mediaConnect() bool {
+	ok := C.connectMedia(rl.GetWindowHandle()) != 0
+	C.watchOutputs(1)
+	return ok
+}
+func mediaClose() {
+	C.watchOutputs(0)
+	C.disconnectMedia()
+	C.toTray(nil, 0)
+	C.desktopText(nil, nil, 0)
+}
+func (a *player) syncWindows() {
+	t := a.current()
+	if t == nil {
+		return
+	}
+	if a.media && (a.lastTitle != t.title || a.lastArtist != t.artist || a.lastPlay != a.playing) && (a.playing || a.lastPlay) {
+		a.lastTitle, a.lastArtist, a.lastPlay = t.title, t.artist, a.playing
+		C.updateMedia(wide(t.title), wide(t.artist), C.int(flag(a.playing)))
+	}
+	if !a.desktop {
+		if a.caption != "" {
+			C.desktopText(nil, nil, 0)
+			a.caption = ""
+		}
+		return
+	}
+	if a.lines == nil {
+		a.lines = lyrics(t.path)
+		if a.lines == nil {
+			a.lines = []lyric{}
+		}
+	}
+	main, sub := t.title, t.artist
+	if pos, _ := a.position(); len(a.lines) > 0 && pos >= a.lineTime(0) {
+		main, sub = a.lines[a.line()].pair(a.language)
+	}
+	key := main + "\n" + sub
+	if key != a.caption {
+		if !drawCaption(main, sub, true) {
+			a.desktop = false
+			a.notice("桌面歌词窗口不可用")
+			return
+		}
+		a.caption = key
+	}
+}
+func (a *player) hideTray() {
+	if C.toTray(rl.GetWindowHandle(), 1) != 0 {
+		a.tray = true
+		a.options = false
+	} else {
+		a.notice("系统托盘不可用")
+	}
+}
+func (a *player) miniMode() {
+	if a.focus {
+		a.immerse()
+		a.journey = 0
+		a.towardDeck = 0
+	}
+	a.mini = !a.mini
+	a.options = false
+	a.tuning = false
+	a.list = false
+	a.drag = ""
+	a.drawer = 0
+	a.console = 0
+	a.miniFade = 1
+	C.miniFrame(rl.GetWindowHandle(), C.int(flag(a.mini)))
+}
+func (a *player) actions() bool {
+	event := false
+	for cmd := C.takeAction(); cmd != 0; cmd = C.takeAction() {
+		event = true
+		switch cmd {
+		case C.PR_TOGGLE:
+			a.toggle()
+		case C.PR_PLAY:
+			if !a.playing {
+				a.toggle()
+			}
+		case C.PR_PAUSE:
+			if a.playing {
+				a.toggle()
+			}
+		case C.PR_NEXT:
+			a.step(1, false)
+		case C.PR_PREV:
+			a.step(-1, false)
+		case C.PR_EXIT:
+			a.exit = true
+		case C.PR_DESKTOP:
+			a.desktop = !a.desktop
+		case C.PR_MINI:
+			a.miniMode()
+		case C.PR_RESTORE:
+			C.toTray(rl.GetWindowHandle(), 0)
+			a.tray = false
+		}
+	}
+	return event
+}
+
+func balance(v float32)                       { C.setBalance(C.float(v)) }
+func fadeSong()                               { C.fadeSong() }
+func outputLost() bool                        { return C.outputLost() != 0 }
+func enqueue(s, next *source, g float32) bool { return C.enqueue(s.s, next.s, C.float(g)) != 0 }
+func dequeue(cancel bool) bool                { return C.dequeue(C.int(flag(cancel))) != 0 }
+
+func mixRate(out endpoint) int { return int(C.getMixRate(wide(out.id))) }
+func deviceChanged() int       { return int(C.deviceChanged()) }
+
+func drawCaption(main, sub string, show bool) bool {
+	return C.desktopText(wide(main), wide(sub), C.int(flag(show))) != 0
+}

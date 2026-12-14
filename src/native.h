@@ -32,3 +32,24 @@ void setupFrame(void *win);
 void setCinema(void* win,int on);
 void windowCmd(void *win,int cmd);
 unsigned char *raster(const uint16_t* text, int size, int weight, int family, int* width, int* height);
+int saveList(void *win,uint16_t *file,int n);
+
+#define PR_MESSAGE (0x8000+61)
+enum {PR_TOGGLE=1,PR_NEXT,PR_PREV,PR_PLAY,PR_PAUSE,PR_RESTORE,PR_EXIT,PR_DESKTOP,PR_MINI};
+int connectMedia(void *win);
+void updateMedia(const uint16_t *title,const uint16_t *artist,int playing);
+void disconnectMedia(void);
+
+int takeAction(void);
+int toTray(void *win,int hide);
+int desktopText(const uint16_t *one,const uint16_t *two,int show);
+void miniFrame(void *win,int on);
+
+void setBalance(float value);
+void fadeSong(void);
+int enqueue(Source *s,Source *next,float gain);
+int dequeue(int cancel);
+int outputLost(void);
+int getMixRate(const uint16_t *id);
+int deviceChanged(void);
+void watchOutputs(int start);

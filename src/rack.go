@@ -50,6 +50,8 @@ func (a *player) finishSlide(delta float32) {
 	}
 	a.selectTrack(next, step, a.playing)
 	a.reveal = t
+	a.drift = min(4, abs(a.velocity)*.7)
+	a.velocity = 0
 }
 func (d *display) layout(a *player) []jewel {
 	n := len(a.tracks)
@@ -130,6 +132,8 @@ func (d *display) layout(a *player) []jewel {
 		if change {
 			spread = mix(.169*w, .327*w, max(take, 1-ease(.14, .43, t)))
 		}
+		squeeze := arch(slide) * ease(.2, 1, dist) * (1 - far)
+		spacing *= 1 - .21*squeeze
 		x := center + side*(u*spread+extra*spacing)
 		x = mix(x, center-.462*size*ext+o*sc*.36, lift)
 		y := mix(rackBase-size*.46, h*mix(.391, .367, ly), lift)
@@ -152,6 +156,15 @@ func (d *display) layout(a *player) []jewel {
 			pitch = mix(pitch, -.11, tr)
 			size = mix(size, min(w*.211, h*.351), tr)
 			ext = 0
+		}
+		if id == at && a.flip > 0 {
+			f := ease(0, 1, a.flip)
+			angle = mix(angle, 3.14159265, f)
+			pitch *= 1 - f
+			roll *= 1 - f
+			ext *= 1 - ease(0, .37, f)
+			x = mix(x, center, ease(0, .46, f))
+			y -= size * .075 * arch(f)
 		}
 		js = append(js, jewel{id, o, x, y, size, angle, roll, ext, brightness, alpha, lift, pitch, spin})
 	}
@@ -199,6 +212,7 @@ func (d *display) sleeve(a *player, j jewel) {
 	tex := d.textureFor(t)
 	sh := d.jewel
 	_, _, _, progress, _, _ := a.transition()
+	sh.params("lighting", float32(a.light), a.elapsed, 0, 0)
 	sh.params("solo", 0, a.hover[j.idx], j.scale, arch(ease(.35, .99, progress))*j.scale)
 	sh.params("pose", j.angle, j.pitch, j.roll, j.extension)
 	sh.params("state", j.spin, j.light, j.opacity, flag(t.tex.ID > 0))
@@ -236,6 +250,7 @@ func (d *display) backdrop(a *player, js []jewel) {
 	w, h := d.w, d.h
 	sh := d.stage
 	tex := d.textureFor(a.current())
+	sh.params("lighting", float32(a.light), 0, 0, 0)
 	sh.params("screen", mix(.5, .26, max(a.lyricsMode, a.towardDeck)), .366, w/h, .213)
 	sh.params("light", a.hue[0], a.hue[1], a.hue[2], max(a.lyricsMode, flag(a.current() == nil)))
 	sh.params("mood", a.elapsed, a.towardDeck, flag(tex.ID != d.white.ID), max(0, float32(tex.Mipmaps)-3.45))
@@ -320,6 +335,9 @@ func (d *display) scene(a *player, js []jewel) {
 		d.glow(j.x+.38*j.h, j.y+.04*j.h, j.h*.71, j.h*1.34, alpha(rl.Black, .53*j.opacity))
 		d.glow(j.x, ground-.008*j.h, j.h*1.49, j.h*.039, alpha(rl.Black, (.94-1.8*rise)*j.opacity))
 		d.sleeve(a, j)
+		if j.idx == a.at && a.flip > .78 {
+			d.liner(a, j)
+		}
 	}
 
 	if a.journey >= .19 {

@@ -5,13 +5,24 @@ import (
 	"fmt"
 	rl "github.com/gen2brain/raylib-go/raylib"
 	"math"
-	"math/rand/v2"
+
+	"slices"
 	"sort"
 	"strings"
 	"time"
 )
 
 type player struct {
+	nextSong                   *source
+	nextIndex                  int
+	attempted                  bool
+	planMode                   int
+	planShuffle, planNormalize bool
+	planCount                  int
+	extras
+
+	language, delay                                                                int
+	desktop                                                                        bool
 	volumeUntil                                                                    time.Time
 	metering                                                                       bool
 	output                                                                         endpoint
@@ -63,9 +74,11 @@ type player struct {
 
 func newPlayer() *player {
 	a := &player{previous: -1, hover: map[int]float32{}, chrome: 1, lift: 1, seen: map[string]int{}, vol: .68, at: -1, hovered: -1, results: make(chan envelope, 1), jobs: make(chan *track, 12), arts: make(chan artResult, 3), files: make(chan []string, 8), hue: [3]float32{.39, .22, .45}}
+	a.favorites = map[string]bool{}
+	a.catalog = make(chan artResult, 16)
 	a.stopArt = make(chan struct{})
 	go artQueue(a.jobs, a.arts, a.stopArt)
-	volume(a.vol)
+	volume(a.vol * a.sleepGain())
 	return a
 }
 func (a *player) current() *track {
@@ -84,11 +97,25 @@ func (a *player) append(paths []string, focus bool) {
 		if !ok {
 			id = len(a.tracks)
 			a.seen[k] = id
-			a.tracks = append(a.tracks, basic(p))
+			t := basic(p)
+			t.favorite = a.favorites[k]
+			a.tracks = append(a.tracks, t)
+			a.dirty = true
 		}
 		if first < 0 {
 			first = id
 		}
+	}
+	if a.resumePath != "" && !focus {
+		if n, ok := a.seen[strings.ToLower(a.resumePath)]; ok {
+			a.resumePath = ""
+			a.selectTrack(n, 0, false)
+			a.seek(a.resumeSec)
+			return
+		}
+	}
+	if focus {
+		a.resumePath = ""
 	}
 	if first < 0 {
 		if focus {
@@ -104,6 +131,10 @@ func (a *player) append(paths []string, focus bool) {
 	}
 }
 func (a *player) add(paths []string) {
+	if len(paths) == 1 && isPlaylist(paths[0]) {
+		go func() { a.files <- append([]string{"@playlist"}, readPlaylist(paths[0])...) }()
+		return
+	}
 	if len(paths) == 0 {
 		return
 	}
@@ -125,14 +156,34 @@ func (a *player) selectTrack(idx, step int, resume bool) {
 	if idx < 0 || idx >= len(a.tracks) {
 		return
 	}
-	if a.cancel != nil {
-		a.cancel()
-	}
+	a.syncSong(true)
 	if a.playing {
+		if resume && a.song.time() < a.song.length {
+			fadeSong()
+		}
 		a.song.pause()
 	}
 	a.song.close()
 	a.playing = false
+	if len(a.queue) > 0 && !slices.Contains(a.queue, idx) {
+		a.order(nil)
+	}
+	a.adopt(idx, step, openAudio(a.tracks[idx].path))
+	if resume && a.song != nil {
+		a.toggle()
+	}
+}
+func (a *player) adopt(idx, step int, s *source) {
+	if idx < 0 || idx >= len(a.tracks) {
+		return
+	}
+	if a.cancel != nil {
+		a.cancel()
+	}
+	a.attempted = false
+	a.flipped = false
+	a.flip = 0
+	a.drift = 0
 	a.previous, a.previousAngle = a.at, a.rotation
 	if a.previous == idx {
 		a.previous = -1
@@ -155,8 +206,7 @@ func (a *player) selectTrack(idx, step int, resume bool) {
 	}
 	a.distance = step
 	a.at = idx
-	t := a.current()
-	a.song = openAudio(t.path)
+	a.song = s
 	a.lines = nil
 	a.asleepAt = 0
 	a.peaks = envelope{}
@@ -172,11 +222,9 @@ func (a *player) selectTrack(idx, step int, resume bool) {
 	if !a.sleeping || a.normalize {
 		a.prepareView()
 	}
-	if resume {
-		a.toggle()
-	}
 }
 func (a *player) toggle() {
+	a.syncSong(true)
 	if a.song == nil {
 		if a.at < 0 {
 			a.add(pick())
@@ -194,6 +242,7 @@ func (a *player) toggle() {
 		a.song.seek(0)
 	}
 	a.applyEQ()
+	balance(a.balance)
 	a.applyLevel()
 	a.playing = a.song.route(a.output, a.exclusive)
 	if !a.playing && a.exclusive {
@@ -203,33 +252,34 @@ func (a *player) toggle() {
 	}
 	if !a.playing {
 		a.notice("请检查系统音频输出设备")
+	} else if a.deviceHz == 0 {
+		a.deviceHz = mixRate(a.output)
 	}
 }
 func wrap(n, count int) int { return (n%count + count) % count }
 func (a *player) step(dir int, auto bool) {
-	n := len(a.tracks)
-	if n == 0 {
+	idx, ok := a.neighbor(dir, auto)
+	if !ok {
+		if auto && a.playing {
+			a.toggle()
+			a.seek(0)
+		}
 		return
 	}
-	idx := wrap(a.at+dir, n)
-	if a.shuffle && n > 1 {
+	if a.shuffle && len(a.tracks) > 1 {
 		if dir < 0 && len(a.history) > 0 {
-			idx = a.history[len(a.history)-1]
 			a.history = a.history[:len(a.history)-1]
 		} else {
 			a.history = append(a.history, a.at)
 			if len(a.history) > 128 {
 				a.history = a.history[1:]
 			}
-			idx = wrap(a.at+1+rand.IntN(n-1), n)
 		}
-	}
-	if auto && a.mode == 2 {
-		idx = a.at
 	}
 	a.selectTrack(idx, dir, a.playing || auto)
 }
 func (a *player) seek(v float64) {
+	a.syncSong(true)
 	if a.song != nil && !a.song.seek(v) {
 		a.notice("无法跳转到这个位置")
 	}
@@ -237,7 +287,7 @@ func (a *player) seek(v float64) {
 func (a *player) setVol(v float32) {
 	a.vol = clamp(v, 0, 1)
 	a.muted = false
-	volume(a.vol)
+	volume(a.vol * a.sleepGain())
 	a.volumeUntil = time.Now().Add(time.Second)
 }
 func (a *player) audibleVolume() float32 {
@@ -262,7 +312,7 @@ func (a *player) mute() {
 	if a.muted {
 		volume(0)
 	} else {
-		volume(a.vol)
+		volume(a.vol * a.sleepGain())
 	}
 }
 func (a *player) position() (float64, float64) {
@@ -273,8 +323,9 @@ func (a *player) position() (float64, float64) {
 }
 func (a *player) line() int {
 	pos, _ := a.position()
-	return max(0, sort.Search(len(a.lines), func(i int) bool { return a.lines[i].sec > pos })-1)
+	return max(0, sort.Search(len(a.lines), func(i int) bool { return a.lineTime(i) > pos+.0001 })-1)
 }
+func (a *player) lineTime(i int) float64 { return a.lines[i].sec + float64(a.delay)/1000 }
 func (a *player) request(i int) {
 	t := a.tracks[i]
 	t.last = a.frame
@@ -288,14 +339,54 @@ func (a *player) request(i int) {
 	}
 }
 func (a *player) update(dt float32) {
+	a.syncSong(a.planMode != a.mode || a.planShuffle != a.shuffle || a.planNormalize != a.normalize || a.planCount != len(a.tracks))
+	if changed := deviceChanged(); changed != 0 || a.playing && outputLost() {
+		pause := changed == 0 || a.output.id == "" && changed&1 != 0
+		if a.output.id != "" && changed != 0 {
+			pause = true
+			for _, out := range outputs() {
+				if out.id == a.output.id {
+					pause = false
+					break
+				}
+			}
+		}
+		if pause {
+			if a.playing {
+				a.toggle()
+			}
+			exitAudio()
+			a.deviceHz = 0
+			a.notice("输出设备已变化，请确认后继续播放")
+		}
+	}
+	a.timerTick(time.Now())
+	a.indexTags()
 
 	select {
 	case batch := <-a.files:
-		focus := len(batch) > 0 && batch[0] == ""
+		playlist := len(batch) > 0 && batch[0] == "@playlist"
+		focus := playlist || len(batch) > 0 && batch[0] == ""
 		if focus {
 			batch = batch[1:]
 		}
+		if focus {
+			a.order(nil)
+		}
 		a.append(batch, focus)
+		if playlist && len(batch) > 0 {
+			ids := make([]int, 0, len(batch))
+			seen := map[int]bool{}
+			for _, p := range batch {
+				idx := a.seen[strings.ToLower(p)]
+				if !seen[idx] {
+					ids = append(ids, idx)
+					seen[idx] = true
+				}
+			}
+			a.order(ids)
+			a.notice(fmt.Sprintf("已载入播放列表，共 %d 首", len(ids)))
+		}
 	default:
 	}
 	select {
@@ -310,13 +401,12 @@ func (a *player) update(dt float32) {
 	default:
 	}
 	if a.playing {
+		a.preload()
 		if a.song.time() >= a.song.length {
-			if a.mode == 1 && !a.shuffle && a.at == len(a.tracks)-1 {
-				a.toggle()
-				a.seek(0)
-			} else {
-				a.step(1, true)
+			if a.syncSong(true) {
+				return
 			}
+			a.step(1, true)
 		}
 	}
 	if on := a.tuning && !a.sleeping; on != a.metering {
@@ -329,12 +419,7 @@ func (a *player) update(dt float32) {
 	select {
 	case r := <-a.arts:
 		t := r.t
-		if r.title != "" {
-			t.title = r.title
-		}
-		if r.artist != "" {
-			t.artist = r.artist
-		}
+		a.assignTags(r)
 		if r.pixels != nil {
 			t.tex = upload(r.pixels)
 			t.loading = false
@@ -384,12 +469,17 @@ func (a *player) update(dt float32) {
 	}
 	if a.offset == 0 && a.drag != "deck" {
 		a.held = nil
-		a.reveal = min(1, a.reveal+dt/1.36)
+		a.reveal = min(1, a.reveal+dt*(1/1.36+a.drift))
 	}
 	if a.reveal == 1 {
 		a.previous = -1
 		a.distance = 0
 	}
+	a.drift = towards(a.drift, 0, dt*8)
+	if a.showLyrics || a.focus {
+		a.flipped = false
+	}
+	a.flip = clamp(a.flip+(2*flag(a.flipped)-1)*dt*1.65, 0, 1)
 	a.journey = clamp(a.journey+(2*flag(a.focus)-1)*dt/1.36, 0, 1)
 	a.towardDeck = ease(.02, .96, a.journey)
 	a.console = clamp(a.console+(2*flag(a.tuning)-1)*dt*4.1, 0, 1)
@@ -414,17 +504,22 @@ func (a *player) update(dt float32) {
 	}
 	a.lyricsMode = towards(a.lyricsMode, flag(a.showLyrics), dt*11)
 	a.drawer = towards(a.drawer, flag(a.list), dt*14)
-	park := !a.playing || a.journey < .765 || a.reveal < .77
-	a.lift = clamp(a.lift+(2*flag(park)-1)*dt*mix(1.72, 3.45, flag(park)), 0, 1)
+	park := !a.playing || (!a.mini && a.journey < .765) || a.reveal < .77
+	a.armSpeed += ((flag(park)-a.lift)*196 - 25*a.armSpeed) * min(dt, .04)
+	a.lift = clamp(a.lift+a.armSpeed*min(dt, .04), 0, 1)
+	if abs(a.lift-flag(park)) < .0005 {
+		a.lift = flag(park)
+		a.armSpeed = 0
+	}
 	if a.focus || a.showLyrics {
 		row := float32(a.line())
 		if abs(a.row-row) > 2 {
 			a.row = row
 		} else {
-			a.row = towards(a.row, row, dt*10)
+			a.row = towards(a.row, row, 1-float32(math.Exp(-float64(dt)*10)))
 		}
 	}
-	fade := a.focus && a.playing && a.drag == "" && !a.list && !a.tuning && time.Since(a.activity) > 3*time.Second
+	fade := a.focus && a.playing && a.drag == "" && !a.list && !a.tuning && !a.options && time.Since(a.activity) > 3*time.Second
 	if fade {
 		a.chrome = max(0, a.chrome-dt*2)
 	} else {
@@ -435,6 +530,7 @@ func (a *player) update(dt float32) {
 	}
 }
 func (a *player) close() {
+	a.syncSong(true)
 	if a.cancel != nil {
 		a.cancel()
 	}
@@ -458,7 +554,10 @@ func (a *player) prepareView() {
 	if !a.sleeping && a.lines == nil {
 		a.lines = lyrics(t.path)
 	}
-	measure := a.normalize && !t.measured
+	if a.normalize && !t.indexed {
+		a.assignTags(metadata(t))
+	}
+	measure := a.normalize && !t.hasGain && !t.measured
 	if !measure && (a.sleeping || a.peaks.path == t.path) {
 		return
 	}
@@ -481,6 +580,13 @@ func (a *player) sleep(on bool) {
 		a.liftByHand = 0
 		a.held = nil
 		a.asleepAt = pos
+		for j, t := range a.tracks {
+			if j != a.at && t.tex.ID != 0 && absInt(j-a.at) > 1 {
+				rl.UnloadTexture(t.tex)
+				t.tex = rl.Texture2D{}
+				a.artRevision++
+			}
+		}
 		if t := a.current(); a.cancel != nil && (!a.normalize || t == nil || t.measured) {
 			a.cancel()
 		}
@@ -509,6 +615,7 @@ func (a *player) switchOutput(out endpoint, exclusive bool) {
 		a.toggle()
 	}
 	exitAudio()
+	a.deviceHz = 0
 	a.output, a.exclusive = out, exclusive
 	if resume {
 		a.toggle()

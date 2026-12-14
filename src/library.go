@@ -24,6 +24,10 @@ import (
 )
 
 type track struct {
+	album                      string
+	indexed, favorite, hasGain bool
+	replay                     float64
+
 	loudness                    float64
 	measured                    bool
 	path, title, artist, format string
@@ -39,6 +43,10 @@ func gather(paths []string, out chan<- []string) {
 		if p == "" {
 			continue
 		}
+		if isPlaylist(p) {
+			result = append(result, readPlaylist(p)...)
+			continue
+		}
 		filepath.WalkDir(p, func(path string, e fs.DirEntry, err error) error {
 			if err != nil || e == nil || e.Type()&os.ModeSymlink != 0 || e.IsDir() {
 				return nil
@@ -50,7 +58,7 @@ func gather(paths []string, out chan<- []string) {
 					result = append(result, abs)
 				}
 			}
-			if len(result) == 128 {
+			if len(result) >= 128 {
 				out <- result
 				result = nil
 			}
@@ -71,6 +79,10 @@ func basic(p string) *track {
 }
 
 type artResult struct {
+	album   string
+	hasGain bool
+	replay  float64
+
 	t             *track
 	title, artist string
 	pixels        *image.RGBA
@@ -102,6 +114,8 @@ func cover(t *track) (r artResult) {
 	if err == nil {
 		r.title = cleaned(m.Title())
 		r.artist = cleaned(m.Artist())
+		r.album = cleaned(m.Album())
+		r.replay, r.hasGain = replayGain(m.Raw())
 		if pic := m.Picture(); pic != nil {
 			img = pic.Data
 		}
@@ -174,11 +188,19 @@ func upload(p *image.RGBA) rl.Texture2D {
 	return t
 }
 
-type lyric struct {
-	sec  float64
-	text string
+type syllable struct {
+	at     float64
+	prefix string
 }
 
+type lyric struct {
+	sec         float64
+	text        string
+	translation string
+	words       []syllable
+}
+
+var wordTime = regexp.MustCompile("<(\\d+):(\\d{1,2}(?:[.][0-9]+)?)>")
 var timestamp = regexp.MustCompile("\\[(\\d+):(\\d{1,2}(?:[.][0-9]+)?)\\]")
 var shift = regexp.MustCompile("(?i)\\[offset:([+-]?\\d+)\\]")
 
@@ -207,20 +229,39 @@ func parseLyrics(data []byte) []lyric {
 		if len(matches) == 0 {
 			continue
 		}
-		text := cleaned(timestamp.ReplaceAllString(row, ""))
+		raw := timestamp.ReplaceAllString(row, "")
+		text := cleaned(wordTime.ReplaceAllString(raw, ""))
+		var words []syllable
+		for _, m := range wordTime.FindAllStringSubmatchIndex(raw, -1) {
+			mm, _ := strconv.Atoi(raw[m[2]:m[3]])
+			ss, _ := strconv.ParseFloat(raw[m[4]:m[5]], 64)
+			when := float64(mm*60) + ss + offset/1000
+			if len(words) > 0 && when < words[len(words)-1].at {
+				words = nil
+				break
+			}
+			words = append(words, syllable{when, cleaned(wordTime.ReplaceAllString(raw[:m[0]], ""))})
+		}
 		if text == "" {
 			continue
 		}
 		for _, m := range matches {
 			min, _ := strconv.Atoi(m[1])
 			sec, _ := strconv.ParseFloat(m[2], 64)
-			lines = append(lines, lyric{float64(60*min) + sec + offset/1000, text})
+			lines = append(lines, lyric{sec: float64(60*min) + sec + offset/1000, text: text, words: words})
 		}
 	}
 	sort.SliceStable(lines, func(i, j int) bool { return lines[i].sec < lines[j].sec })
 	var result []lyric
 	for _, l := range lines {
 		if len(result) > 0 && result[len(result)-1].sec == l.sec {
+			last := &result[len(result)-1]
+			if last.text == l.text && len(last.words) == 0 {
+				last.words = l.words
+			}
+			if last.text != l.text && !strings.Contains("\n"+last.translation+"\n", "\n"+l.text+"\n") && len(last.translation) < 4096 {
+				last.translation = strings.TrimSpace(last.translation + "\n" + l.text)
+			}
 			continue
 		}
 		result = append(result, l)

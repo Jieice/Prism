@@ -8,6 +8,8 @@ import (
 )
 
 func (a *player) immerse() {
+	a.options = false
+	a.flipped = false
 	a.focus = !a.focus
 	a.list, a.tuning = false, false
 	a.drawer = 0
@@ -18,10 +20,16 @@ func (a *player) immerse() {
 }
 func (a *player) back() {
 	switch {
+	case a.mini:
+		a.miniMode()
+	case a.options:
+		a.options = false
 	case a.tuning:
 		a.tuning = false
 	case a.list:
 		a.list = false
+	case a.flipped:
+		a.flipped = false
 	case a.focus:
 		a.immerse()
 	default:
@@ -30,12 +38,18 @@ func (a *player) back() {
 	a.drag = ""
 }
 func (a *player) openList() {
+	a.options = false
+	a.searching = false
+	a.query = ""
+	a.starred = false
+	a.dirty = true
 	a.list = !a.list
 	a.tuning = false
 	a.scroll = max(0, a.at-2)
 	a.drag = ""
 }
 func (a *player) openEQ() {
+	a.options = false
 	a.tuning = !a.tuning
 	if a.tuning {
 		a.meters = [2]float32{}
@@ -64,6 +78,7 @@ func (d *display) platter(a *player, tex rl.Texture2D) {
 		d.glow(cx, cy+size*.5, size*1.48, size*.19, alpha(accent, .1*appear))
 	}
 	sh := d.jewel
+	sh.params("lighting", float32(a.light), a.elapsed, 0, 0)
 	paint := func(kind, x, y, s, pitch, angle, roll, opacity float32) {
 		sh.params("solo", kind, float32(pos/max(.01, dur)), max(a.lift, 1-settle), ease(.91, 1, settle))
 		sh.params("pose", angle, pitch, roll, 0)
@@ -123,40 +138,7 @@ func (d *display) focusView(a *player, i *input) {
 		d.text(clock(pos)+"    /    "+clock(dur), x, y+106*k, 21*k, 0, 0, 400, 2, white)
 		return
 	}
-	idx := a.line()
-	spacing := min(h*.072, 64*k)
-	base := h*.518 + drift
-	for j := max(0, idx-4); j < min(len(a.lines), idx+5); j++ {
-		off := float32(j) - a.row
-		py := base + spacing*off
-		if py < y+79*k || py > h*.745+drift {
-			continue
-		}
-		col := alpha(white, max(.07, .69-.177*abs(off)))
-		weight := 400
-		font := 20 * k
-		if j == idx {
-			weight = 700
-			font = 28 * k
-			col = C4{R: 255, G: 237, B: 212, A: 255}
-			box(x-20*k, py-11*k, 2.2*k, 22*k, k, accent)
-			d.glow(x-19*k, py, 19*k, 89*k, alpha(accent, .4))
-		}
-		if i.hit(x+w*.19, py, w*.40, spacing-.5) {
-			col = accent
-			if i.pressed {
-				a.seek(a.lines[j].sec)
-			}
-		}
-		s := a.lines[j].text
-		if j == idx {
-			measure := d.text(s, 0, 0, font, 0, 0, weight, 0, rl.Blank)
-			if measure > w*.404 {
-				font = max(18*k, font*w*.4/measure)
-			}
-		}
-		d.text(s, x, py, font, 0, w*.404, weight, 0, col)
-	}
+	d.verses(a, i, x, h*.518+drift, w*.404, y+78*k, h*.745+drift, 0)
 }
 func (d *display) cinemaHeader(a *player, i *input) {
 	k := d.k

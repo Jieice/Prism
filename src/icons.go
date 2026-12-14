@@ -21,6 +21,19 @@ func icon(id string, x, y, k float32, col C4) {
 		circle(x+p[0], y+p[1], thickness/2, col)
 	}
 	switch id {
+	case "more":
+		for _, j := range []float32{-7, 0, 7} {
+			circle(x+j*k, y, 1.9*k, col)
+		}
+	case "star":
+		stroke(0, -9, 3, -3, 9, -2, 5, 2, 6, 9, 0, 6, -6, 9, -5, 2, -9, -2, -3, -3, 0, -9)
+	case "save":
+		stroke(0, -9, 0, 4)
+		stroke(-5, -1, 0, 4, 5, -1)
+		stroke(-8, 4, -8, 8, 8, 8, 8, 4)
+	case "search":
+		arc(x-2*k, y-2*k, 6*k, thickness, 0, 360, col)
+		stroke(3, 3, 9, 9)
 	case "focus":
 		stroke(-9, -3, -9, -8, -4, -8)
 		stroke(4, -8, 9, -8, 9, -3)

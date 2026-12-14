@@ -44,19 +44,32 @@ func (b *bank) response(f float64, rate int) float64 {
 	}
 	return 10 * math.Log10(mag)
 }
-func (eq equalizer) design(rate int) bank {
+func (eq equalizer) design(rate int) bank { return eq.parametric(rate, bands{}, bands{}) }
+func frequency(freq bands, j int) float64 {
+	if freq[j] == 0 {
+		return frequencies[j]
+	}
+	return float64(freq[j])
+}
+func quality(q bands, j int) float64 {
+	if q[j] == 0 {
+		return .96
+	}
+	return float64(q[j])
+}
+func (eq equalizer) parametric(rate int, freq, q bands) bank {
 	b := bank{trim: 1}
 	if !eq.on {
 		return b
 	}
 	// 采用 miniaudio 的峰值滤波公式，参数计算放在界面线程完成。
 	for j, g := range eq.gains {
-		f := frequencies[j]
+		f := frequency(freq, j)
 		if g == 0 || f >= float64(rate)*.49 {
 			continue
 		}
 		s, c := math.Sincos(2 * math.Pi * f / float64(rate))
-		a := s / (2 * .96)
+		a := s / (2 * quality(q, j))
 		A := math.Pow(10, float64(g)/40)
 		norm := 1 + a/A
 		b.filter[b.n] = [5]float64{(1 + a*A) / norm, -2 * c / norm, (1 - a*A) / norm, -2 * c / norm, (1 - a/A) / norm}
@@ -66,7 +79,7 @@ func (eq equalizer) design(rate int) bank {
 		return b
 	}
 	peak := 0.
-	for f := 20.; f < math.Min(float64(rate)/2, 24000); f *= 1.019 {
+	for f := 20.; f < math.Min(float64(rate)/2, 24000); f *= 1.008 {
 		peak = max(peak, b.response(f, rate))
 	}
 	b.trim = math.Pow(10, -(peak+.5)/20)
@@ -76,7 +89,7 @@ func (a *player) applyEQ() {
 	if a.song == nil {
 		return
 	}
-	b := a.eq.design(a.song.rate)
+	b := a.eq.parametric(a.song.rate, a.freq, a.q)
 	sendEQ(&b, a.song.rate, !a.playing)
 }
 func (d *display) equalizer(a *player, i *input) {
@@ -136,11 +149,12 @@ func (d *display) equalizer(a *player, i *input) {
 			if j == 0 {
 				a.eq.on = false
 			} else {
+				a.freq, a.q = bands{}, bands{}
 				a.eq = equalizer{true, profile.gains}
 			}
 			change = true
 		}
-		on := (!a.eq.on && j == 0) || (a.eq.on && a.eq.gains == profile.gains)
+		on := (!a.eq.on && j == 0) || (a.eq.on && a.eq.gains == profile.gains && a.freq == (bands{}) && a.q == (bands{}))
 		col := sub
 		if hot {
 			col = white
@@ -160,9 +174,14 @@ func (d *display) equalizer(a *player, i *input) {
 	}
 	for j, g := range a.eq.gains {
 		xx, yy := X(90+float32(j)*106), Y(345)
-		enabled := frequencies[j] < float64(rate)*.49
-		hot := enabled && i.hit(xx, yy, 95*k, 135*k)
+		enabled := frequency(a.freq, j) < float64(rate)*.49
+		hot := i.hit(xx, yy, 95*k, 135*k)
 		if hot && i.pressed {
+			a.band = j
+		}
+		hot = hot && enabled
+		if hot && i.pressed {
+			a.band = j
 			a.drag = "gain"
 			a.dragIndex = j
 			a.dragY = i.y
@@ -217,7 +236,15 @@ func (d *display) equalizer(a *player, i *input) {
 		rl.BeginShaderMode(shader.Shader)
 		draw(d.white, xx-33*k, yy-33*k, 66*k, 66*k, white)
 		rl.EndShaderMode()
-		d.text([]string{"60 Hz", "160 Hz", "400 Hz", "1 kHz", "3 kHz", "10 kHz"}[j], xx, Y(400), 15*k, .5, 0, 600, 2, white)
+		hz := frequency(a.freq, j)
+		name := fmt.Sprintf("%.0f Hz", hz)
+		if hz >= 1000 {
+			name = fmt.Sprintf("%g kHz", hz/1000)
+		}
+		if a.editing && a.band == j {
+			box(xx-44*k, Y(391), 88*k, 22*k, 9*k, alpha(accent, .13))
+		}
+		d.text(name, xx, Y(400), 15*k, .5, 0, 600, 2, white)
 		val := fmt.Sprintf("%+.1f dB", g)
 		if g == 0 {
 			val = "0 dB"
@@ -230,8 +257,12 @@ func (d *display) equalizer(a *player, i *input) {
 	if change {
 		a.applyEQ()
 	}
-	b := a.eq.design(rate)
-	d.curve(x, y, k, a, rate)
+	b := a.eq.parametric(rate, a.freq, a.q)
+	if a.editing {
+		d.signalPanel(a, i, x, y, k, rate)
+	} else {
+		d.curve(x, y, k, a, rate)
+	}
 	line(X(33), Y(448), X(677), Y(448), 1, alpha(white, .135))
 	desc := "上下拖动旋钮，滚轮微调"
 	if a.eq.on {
@@ -239,8 +270,21 @@ func (d *display) equalizer(a *player, i *input) {
 	}
 	circle(X(42), Y(475), 3*k, accent)
 	d.glow(X(42), Y(475), 29*k, 29*k, alpha(accent, .43))
-	d.text(desc, X(56), Y(475), 13*k, 0, 0, 400, 0, sub)
+	d.text(desc, X(56), Y(475), 13*k, 0, 335*k, 400, 0, sub)
+	tab := "参数与输出链路"
+	if a.editing {
+		tab = "返回频响曲线"
+	}
+	hot := i.hit(X(498), Y(475), 166*k, 36*k)
+	box(X(415), Y(459), 166*k, 32*k, 11*k, alpha(accent, .07+.08*flag(hot)))
+	d.label(tab, X(498), Y(475), 14*k, accent)
+	if hot && i.pressed {
+		a.editing = !a.editing
+	}
 	if i.hit(X(644), Y(475), 78*k, 38*k) && i.pressed {
+		a.freq, a.q = bands{}, bands{}
+		a.balance = 0
+		balance(0)
 		a.eq = equalizer{}
 		a.applyEQ()
 	}
@@ -292,14 +336,16 @@ func (d *display) equalizer(a *player, i *input) {
 	if a.normalize {
 		level = "响度均衡   开"
 		if t := a.current(); t != nil {
-			if !t.measured {
+			if t.hasGain {
+				level = fmt.Sprintf("ReplayGain   %.1f dB", t.replay)
+			} else if !t.measured {
 				level = "响度分析中"
 			} else {
 				level = fmt.Sprintf("响度均衡   %.1f dB", 20*math.Log10(float64(attenuation(t.loudness))))
 			}
 		}
 	}
-	if button(570, 214, level, "只衰减高于 −14 LUFS 的曲目", a.normalize) {
+	if button(570, 214, level, "优先读取曲目 ReplayGain，否则按 −14 LUFS 衰减", a.normalize) {
 		a.normalize = !a.normalize
 		a.applyLevel()
 		if a.normalize {
@@ -325,7 +371,7 @@ func (d *display) curve(x, y, k float32, a *player, rate int) {
 		xx := mix(left, right, float32(j)/12)
 		line(xx, y+13*k, xx, y+h-13*k, 1, alpha(white, .073))
 	}
-	b := equalizer{a.eq.on, a.shownGain}.design(rate)
+	b := equalizer{a.eq.on, a.shownGain}.parametric(rate, a.freq, a.q)
 	hi := math.Min(float64(rate)*.485, 20000.)
 	scale := math.Log(hi / 28)
 	curve := func(f float64) float32 { return mid - clamp(float32(b.response(f, rate)), -7.5, 7.5)*7.5*k }
@@ -340,7 +386,8 @@ func (d *display) curve(x, y, k float32, a *player, rate int) {
 		line(xx-step, last, xx, yy, 1.8*k, accent)
 		last = yy
 	}
-	for _, freq := range frequencies {
+	for j := range frequencies {
+		freq := frequency(a.freq, j)
 		if freq > hi {
 			continue
 		}
@@ -370,4 +417,85 @@ func (d *display) meter(x, y, k, level float32, label string) {
 	line(x, y, x+float32(math.Cos(phi))*38*k, y+float32(math.Sin(phi))*38*k, 1.8*k, white)
 	circle(x, y, 4*k, accent)
 	d.text(label, x+44*k, y-6*k, 13*k, .5, 0, 500, 2, sub)
+}
+
+func (d *display) signalPanel(a *player, i *input, x, y, k float32, rate int) {
+	x += 33 * k
+	y += 132 * k
+	box(x, y, 644*k, 138*k, 12*k, C4{R: 13, G: 16, B: 18, A: 244})
+	rim(x, y, 644*k, 138*k, 12*k, alpha(white, .12))
+	j := a.band
+	format := "未选择音频"
+	if t := a.current(); t != nil {
+		format = fmt.Sprintf("%s   %g kHz    ·    浮点解码", t.format, float64(rate)/1000)
+	}
+	route := "暂停"
+	if a.playing {
+		mode := "共享"
+		if a.exclusive {
+			mode = "独占"
+		}
+		route = fmt.Sprintf("%s %g kHz", mode, float64(streamRate())/1000)
+		if !a.exclusive && a.deviceHz > 0 {
+			route += fmt.Sprintf("    混音 %g kHz", float64(a.deviceHz)/1000)
+			if a.deviceHz != rate {
+				route += "   重采样"
+			}
+		}
+	}
+	d.text(format, x+17*k, y+21*k, 13*k, 0, 232*k, 500, 0, white)
+	d.text(route, x+625*k, y+21*k, 13*k, 1, 368*k, 500, 0, accent)
+	line(x+17*k, y+40*k, x+627*k, y+40*k, 1, alpha(sub, .15))
+	d.text(fmt.Sprintf("频段 %d", j+1), x+17*k, y+74*k, 14*k, 0, 0, 600, 0, accent)
+	d.text("点下方旋钮选择频段，拖动滑条或滚轮微调", x+17*k, y+118*k, 13*k, 0, 0, 400, 0, sub)
+	dsp := "原声"
+	if a.eq.on {
+		dsp = "均衡器"
+	}
+	if a.normalize {
+		dsp += "   ·   响度均衡"
+	}
+	d.text(dsp, x+625*k, y+118*k, 13*k, 1, 198*k, 400, 0, accent)
+	for n, caption := range []string{"频率", "Q 值", "左右平衡"} {
+		left := x + (95+float32(n)*183)*k
+		cy := y + 88*k
+		width := 156 * k
+		hz := frequency(a.freq, j)
+		q := quality(a.q, j)
+		v := []float32{float32(math.Log(hz/20) / math.Log(1000)), float32(math.Log(q/.2) / math.Log(50)), (a.balance + 1) / 2}[n]
+		str := []string{fmt.Sprintf("%.0f Hz", hz), fmt.Sprintf("%.2f", q), fmt.Sprintf("%+.0f%%", a.balance*100)}[n]
+		d.text(caption, left, cy-25*k, 13*k, 0, 0, 400, 0, sub)
+		d.text(str, left+width, cy-25*k, 14*k, 1, 0, 500, 2, white)
+		line(left, cy, left+width, cy, 3*k, alpha(white, .2))
+		line(left, cy, left+width*v, cy, 3*k, accent)
+		circle(left+width*v, cy, 5*k, accent)
+		hot := i.hit(left+width/2, cy, width+8*k, 25*k)
+		if hot && i.pressed {
+			a.drag = "param"
+			a.dragIndex = n
+		}
+		if a.drag == "param" && a.dragIndex == n {
+			v = clamp((i.x-left)/width, 0, 1)
+			if !i.down {
+				a.drag = ""
+			}
+		} else if hot && i.wheel != 0 {
+			v = clamp(v+i.wheel*.005, 0, 1)
+		} else {
+			continue
+		}
+		switch n {
+		case 0:
+			a.freq[j] = float32(math.Round(20 * math.Pow(1000, float64(v))))
+		case 1:
+			a.q[j] = float32(math.Round(20*math.Pow(50, float64(v))) / 100)
+		case 2:
+			a.balance = 2*v - 1
+			if abs(a.balance) < .005 {
+				a.balance = 0
+			}
+			balance(a.balance)
+		}
+		a.applyEQ()
+	}
 }

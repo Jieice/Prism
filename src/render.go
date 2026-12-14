@@ -136,6 +136,13 @@ func (d *display) begin() {
 		}
 	}
 }
+func (d *display) releaseRoom() {
+	if d.background.ID != 0 {
+		rl.UnloadRenderTexture(d.background)
+		d.background = rl.RenderTexture2D{}
+		d.cacheValid = false
+	}
+}
 func (d *display) close() {
 	for _, ft := range d.fonts {
 		rl.UnloadTexture(ft.t)

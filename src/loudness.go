@@ -84,10 +84,15 @@ func attenuation(lufs float64) float32 {
 	}
 	return 1
 }
-func (a *player) applyLevel() {
-	gain := float32(1)
-	if t := a.current(); a.normalize && t != nil && t.measured {
-		gain = attenuation(t.loudness)
+func (a *player) gainFor(t *track) float32 {
+	if a.normalize && t != nil {
+		if t.hasGain {
+			return float32(math.Pow(10, t.replay/20))
+		}
+		if t.measured {
+			return attenuation(t.loudness)
+		}
 	}
-	setGain(gain, !a.playing)
+	return 1
 }
+func (a *player) applyLevel() { setGain(a.gainFor(a.current()), !a.playing) }

@@ -4,7 +4,10 @@ import (
 	rl "github.com/gen2brain/raylib-go/raylib"
 	"golang.org/x/sys/windows"
 	"os"
+	"path/filepath"
 	"runtime"
+	"runtime/debug"
+	"strings"
 	"time"
 )
 
@@ -23,7 +26,16 @@ func window(hidden bool) {
 	}
 }
 func (a *player) keys() bool {
-	event := false
+	event := a.actions()
+	ctrl := rl.IsKeyDown(rl.KeyLeftControl) || rl.IsKeyDown(rl.KeyRightControl)
+	for ch := rl.GetCharPressed(); ch > 0; ch = rl.GetCharPressed() {
+		if a.searching && a.list && !ctrl && ch >= 32 && len(a.query) < 256 {
+			a.query += string(rune(ch))
+			a.scroll = 0
+			a.dirty = true
+			event = true
+		}
+	}
 	if paths := dropPaths(); len(paths) > 0 {
 		a.add(paths)
 		event = true
@@ -31,7 +43,61 @@ func (a *player) keys() bool {
 	// 按下和松开可能同时进入一帧，依次处理队列里的每次按下。
 	for key := rl.GetKeyPressed(); key != 0; key = rl.GetKeyPressed() {
 		event = true
+		if a.searching && a.list {
+			switch key {
+			case rl.KeyEscape:
+				a.searching = false
+				a.query = ""
+				a.dirty = true
+			case rl.KeyBackspace:
+				r := []rune(a.query)
+				if len(r) > 0 {
+					a.query = string(r[:len(r)-1])
+					a.dirty = true
+					a.scroll = 0
+				}
+			case rl.KeyV:
+				if ctrl {
+					a.query = cleaned(a.query + strings.TrimSpace(rl.GetClipboardText()))
+					a.dirty = true
+					a.scroll = 0
+				}
+			case rl.KeyEnter:
+				if ids := a.filtered(); len(ids) > 0 {
+					a.playResult(ids, ids[0])
+				}
+			}
+			continue
+		}
+		if a.mini && (key == rl.KeyQ || key == rl.KeyF || key == rl.KeyF11 || key == rl.KeyL || key == rl.KeyE) {
+			a.miniMode()
+		}
 		switch key {
+		case rl.KeyP:
+			a.miniMode()
+		case rl.KeyD:
+			a.desktop = !a.desktop
+		case rl.KeyT:
+			a.hideTray()
+		case rl.KeyB:
+			a.flipSleeve()
+		case rl.KeyS:
+			if ctrl {
+				a.favorite(a.current())
+			}
+		case rl.KeyComma:
+			if ctrl {
+				if a.mini {
+					a.miniMode()
+				}
+				a.options = !a.options
+				a.tuning = false
+				a.list = false
+			}
+		case rl.KeyLeftBracket:
+			a.adjustDelay(-100)
+		case rl.KeyRightBracket:
+			a.adjustDelay(100)
 		case rl.KeyF5:
 			go gather([]string{musicDir()}, a.files)
 			a.notice("已重新扫描音乐文件夹")
@@ -51,7 +117,11 @@ func (a *player) keys() bool {
 		case rl.KeyQ:
 			a.openList()
 		case rl.KeyF, rl.KeyF11:
-			a.immerse()
+			if key == rl.KeyF && ctrl {
+				a.find()
+			} else {
+				a.immerse()
+			}
 		case rl.KeyE:
 			a.openEQ()
 		case rl.KeyM:
@@ -106,15 +176,35 @@ func main() {
 	a := newPlayer()
 	if hidden {
 		a.mute()
+	} else {
+		exe, _ := os.Executable()
+		a.loadPrefs(filepath.Join(filepath.Dir(exe), "Prism.json"))
+		a.media = mediaConnect()
+		defer mediaClose()
 	}
+	if len(os.Args) > 1 {
+		a.resumePath = ""
+	}
+	resume := a.resumePath
 	defer a.close()
+	defer func() {
+		if a.remember {
+			a.savePrefs(true)
+		}
+	}()
 	go func() {
 		args := os.Args[1:]
 		if hidden {
 			args = args[1:]
 		}
 		if len(args) > 0 {
-			gather(args, a.files)
+			if len(args) == 1 && isPlaylist(args[0]) {
+				a.files <- append([]string{"@playlist"}, readPlaylist(args[0])...)
+			} else {
+				gather(args, a.files)
+			}
+		} else if resume != "" {
+			gather([]string{resume}, a.files)
 		}
 		gather([]string{musicDir()}, a.files)
 	}()
@@ -139,20 +229,28 @@ func main() {
 			occluded = covered()
 			nextProbe = now.Add(250 * time.Millisecond)
 		}
-		asleep := minimized || occluded
+		asleep := minimized || occluded || a.tray
 		wake := a.sleeping && !asleep
+		if !a.sleeping && asleep {
+			d.releaseRoom()
+			go debug.FreeOSMemory()
+		}
 		a.sleep(asleep)
-		event := wake || inputEvent || len(a.arts) > 0 || len(a.files) > 0 || len(a.results) > 0
+		event := wake || inputEvent || len(a.arts) > 0 || len(a.files) > 0 || len(a.results) > 0 || len(a.catalog) > 0 || a.indexing
 		if inputEvent {
 			a.activity = now
 		}
 		previous = p
 		a.update(dt)
+		a.syncWindows()
 		if asleep {
 			// 歌曲结束由音频回调唤醒。最小化后只需偶尔检查新增文件。
 			delay := 250
-			if minimized && !a.normalize {
+			if (minimized || a.tray) && !a.normalize {
 				delay = 1000
+			}
+			if a.desktop && a.playing || (!a.deadline.IsZero() && time.Until(a.deadline) < 16*time.Second) {
+				delay = 60
 			}
 			if len(a.files) > 0 {
 				delay = 0
@@ -161,7 +259,7 @@ func main() {
 			rl.PollInputEvents()
 			continue
 		}
-		if event || a.playing || a.drag != "" || now.Before(a.until) || now.Before(a.volumeUntil) || a.reveal < 1 || a.journey != flag(a.focus) || a.console != flag(a.tuning) || a.speed != flag(a.playing) || (a.focus && a.lift != flag(!a.playing)) || (a.chrome > 0 && a.chrome < 1) {
+		if event || a.flip != flag(a.flipped) || a.playing || a.drag != "" || now.Before(a.until) || now.Before(a.volumeUntil) || a.reveal < 1 || a.journey != flag(a.focus) || a.console != flag(a.tuning) || a.speed != flag(a.playing) || (a.focus && a.lift != flag(!a.playing)) || (a.chrome > 0 && a.chrome < 1) {
 			animateUntil = now.Add(820 * time.Millisecond)
 		}
 		if now.After(animateUntil) {

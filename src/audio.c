@@ -29,7 +29,18 @@ struct Source {
 };
 static SRWLOCK guard=SRWLOCK_INIT;
 static ma_device output;
-static Source* active;
+static Source *active,*queued;
+static int advanced,levelFrames,panFrames,fadeIn,fadeOut;
+static float targetLevel=.6f,levelStep,pan,panTarget,panStep,nextGain;
+static HANDLE faded;
+static LONG lost;
+static void notifyDevice(const ma_device_notification *n){
+    if(n->type==ma_device_notification_type_stopped || n->type==ma_device_notification_type_rerouted){
+        InterlockedExchange(&lost,1);if(endEvent)SetEvent(endEvent);
+    }
+}
+int outputLost(void){return InterlockedExchange(&lost,0);}
+
 static int started, rate;
 static float level=0.6f, gain=1, goal=1, step, peaks[2];
 static int remaining, metering;
@@ -101,10 +112,19 @@ void applyEQ(float* data,int frames){
         if(elapsed && ++elapsed>ramp){now=incoming;elapsed=0;}
     }
 }
+void fadeSong(void){
+    if(!started || !rate)return;
+    if(!faded)faded=CreateEventW(NULL,FALSE,FALSE,NULL);
+    if(!faded)return;
+    AcquireSRWLockExclusive(&guard);
+    ResetEvent(faded);fadeOut=rate/50;
+    ReleaseSRWLockExclusive(&guard);
+    WaitForSingleObject(faded,80);
+}
 void pauseSong(Source* s){
     if (s!=active || !started)return;
     ma_device_stop(&output);
-    started=0;active=NULL;
+    started=0;active=NULL;fadeOut=0;InterlockedExchange(&lost,0);
     if(output.playback.shareMode==ma_share_mode_exclusive){ma_device_uninit(&output);rate=0;}
 }
 void audioExit(void){
@@ -163,7 +183,30 @@ fail:free(s);return NULL;
 unsigned hz(Source* s){return s->rate;}
 unsigned bits(Source* s){return s->depth;}
 double duration(Source* s){return (double)s->frames/s->rate;}
-void setLevel(float v){AcquireSRWLockExclusive(&guard);level=v;ReleaseSRWLockExclusive(&guard);}
+void setLevel(float v){
+    AcquireSRWLockExclusive(&guard);
+    targetLevel=v;levelFrames=active?rate/50:0;
+    if(levelFrames)levelStep=(v-level)/levelFrames;else level=v;
+    ReleaseSRWLockExclusive(&guard);
+}
+void setBalance(float v){
+    AcquireSRWLockExclusive(&guard);
+    panTarget=v;panFrames=active?rate/50:0;
+    if(panFrames)panStep=(v-pan)/panFrames;else pan=v;
+    ReleaseSRWLockExclusive(&guard);
+}
+int enqueue(Source *s,Source *next,float g){
+    AcquireSRWLockExclusive(&guard);
+    int ok=s==active && !advanced && !queued && s->rate==next->rate && !s->eof;
+    if(ok){queued=next;nextGain=g;}
+    ReleaseSRWLockExclusive(&guard);return ok;
+}
+int dequeue(int cancel){
+    AcquireSRWLockExclusive(&guard);
+    int result=advanced;advanced=0;
+    if(cancel)queued=NULL;
+    ReleaseSRWLockExclusive(&guard);return result;
+}
 double position(Source* s){
     AcquireSRWLockShared(&guard);
     double r=s->eof ? duration(s) : (double)s->at/s->rate;
@@ -203,25 +246,43 @@ int sampleBlock(Source* s,float* out,int frames){
     if(n<frames)s->eof=1;
     return n;
 }
+static void process(float *out,int n){
+    applyEQ(out,n);
+    if(!metering && !remaining && !levelFrames && !panFrames && !fadeIn && !fadeOut && pan==0){
+        const float scale=gain*level;
+        for(int i=0;i<n*2;++i)out[i]*=scale;
+        return;
+    }
+    for(int i=0;i<n;i++){
+        if(remaining>0){gain+=step;if(--remaining==0)gain=goal;}
+        if(levelFrames>0){level+=levelStep;if(--levelFrames==0)level=targetLevel;}
+        if(panFrames>0){pan+=panStep;if(--panFrames==0)pan=panTarget;}
+        float env=level;
+        if(fadeIn>0)env*=1.f-(float)(--fadeIn)/(rate/50);
+        if(fadeOut>0){env*=(float)(--fadeOut)/(rate/50);if(!fadeOut){fadeOut=-1;SetEvent(faded);}}
+        if(fadeOut<0)env=0;
+        for(int ch=0;ch<2;ch++){
+            float x=out[2*i+ch]*gain*(1.f-fmaxf(0,ch?-pan:pan));
+            if(metering && fabsf(x)>peaks[ch])peaks[ch]=fabsf(x);
+            out[2*i+ch]=x*env;
+        }
+    }
+}
 static void render(ma_device* d,void* dst,const void* in,ma_uint32 frames){
     float *out=dst;
     AcquireSRWLockExclusive(&guard);
     int n=0;
-    if(active && !active->eof){
-        n=sampleBlock(active,out,frames);
+    while(n<frames && active && !active->eof){
+        int count=sampleBlock(active,out+2*n,frames-n);
+        process(out+2*n,count);n+=count;
         if(active->at>=active->frames)active->eof=1;
-        if(active->eof && endEvent)SetEvent(endEvent);
-    }
-    applyEQ(out,n);
-    if(!metering && !remaining){
-        const float scale=gain*level;
-        for(int i=0;i<n*2;++i)out[i]*=scale;
-    }else for(int i=0;i<n;i++){
-        if(remaining>0){gain+=step;if(--remaining==0)gain=goal;}
-        for(int ch=0;ch<2;ch++){
-            float x=out[2*i+ch]*gain;
-            if(metering && fabsf(x)>peaks[ch])peaks[ch]=fabsf(x);
-            out[2*i+ch]=x*level;
+        if(active->eof){
+            if(queued){
+                // 回调中只换指针，旧解码器交给主线程释放。
+                active=queued;
+                advanced=1;queued=NULL;gain=goal=nextGain;remaining=0;
+            }
+            if(endEvent)SetEvent(endEvent);
         }
     }
     if(n<frames)memset(out+n*2,0,(frames-n)*2*sizeof(float));
@@ -254,7 +315,8 @@ int startSong(Source* s,const uint16_t *id,int exclusive){
         audioExit();
         ma_device_config cfg=ma_device_config_init(ma_device_type_playback);
         cfg.playback.format=ma_format_f32;cfg.playback.channels=2;
-        cfg.sampleRate=s->rate;cfg.dataCallback=render;
+        cfg.sampleRate=s->rate;cfg.dataCallback=render;cfg.notificationCallback=notifyDevice;
+        cfg.wasapi.noAutoStreamRouting=MA_TRUE;
         ma_device_id device={0};
         if(id && *id){
             wcsncpy((wchar_t*)device.wasapi,(const wchar_t*)id,63);
@@ -262,14 +324,15 @@ int startSong(Source* s,const uint16_t *id,int exclusive){
         }
         cfg.playback.shareMode=exclusive?ma_share_mode_exclusive:ma_share_mode_shared;
         ma_backend backend=ma_backend_wasapi;
-        ma_result ok=cfg.playback.pDeviceID || exclusive ? ma_device_init_ex(&backend,1,NULL,&cfg,&output) : ma_device_init(NULL,&cfg,&output);
+        ma_result ok=ma_device_init_ex(&backend,1,NULL,&cfg,&output);
         if(ok!=MA_SUCCESS)return 0;
         rate=s->rate;
         if(exclusive && (output.playback.shareMode!=ma_share_mode_exclusive || output.playback.internalSampleRate!=s->rate)){
             audioExit();return 0;
         }
     }
-    active=s;
+    InterlockedExchange(&lost,0);
+    active=s;fadeIn=rate/50;fadeOut=0;level=targetLevel;levelFrames=0;pan=panTarget;panFrames=0;
     started=ma_device_start(&output)==MA_SUCCESS;
     if(!started){active=NULL;audioExit();}
     return started;

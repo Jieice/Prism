@@ -2,6 +2,7 @@
 in vec2 fragTexCoord;
 out vec4 finalColor;
 uniform sampler2D texture0;
+uniform vec4 lighting;
 uniform vec4 pose;   // yaw, pitch, roll, extension
 uniform vec4 state;  // rotation, brightness, opacity, artwork
 uniform vec4 region;
@@ -32,7 +33,7 @@ vec3 label(vec2 p,float r,float b,float lod){
  vec2 q=rot(state.x)*p/.316;
  vec3 paper=mix(vec3(.91,.69,.47),tint.rgb,.44)+.15;
  vec3 print=art(q+.5,lod+1.4);
- vec3 c=mix(print,paper,.17);
+ vec3 c=mix(print,paper,.22)+.037*(noise(floor(q*230.))-.5);
  if(r>.271)c=paper*(.94+.06*cos(b*2.));
  if(r>.281 && r<.301){
    float type=fract(b*44.56);
@@ -50,7 +51,7 @@ vec4 vinyl(vec2 p,float lod){
  float aa=tint.w*1.5;
  if(r>1.+aa)return vec4(0.);
  float a=atan(p.y,p.x),b=a-state.x;
- float axis=a+.22*pose.x+.36*pose.y+.022*sin(3.*b+r*6.);
+ float axis=a+.035*sin(lighting.y*.62)+.22*pose.x+.36*pose.y+.022*sin(3.*b+r*6.);
  float facet=sin(axis+.91);
  float broad=band(facet,0.,.36), gleam=band(facet,.048,.103);
  float crossLight=band(cos(axis+.41),0.,.135);
@@ -60,6 +61,8 @@ vec4 vinyl(vec2 p,float lod){
  float grain=noise(floor(vec2(radius*590.,b*12.)));
  float tracks=1.-.48*cuts+.14*sin(63.*r)+.065*cos(135.*r);
  vec3 env=mix(silver,ivory,.45+.30*sin(axis));
+ float spiral=cos(543.*radius-b);rings+=.085*spiral*(1.-smoothstep(.002,.004,tint.w));
+ if(lighting.x>.5)env=mix(env,lighting.x>1.5?vec3(1.,.51,.29):silver,.42);
  vec3 c=vec3(.026,.026,.034)+(.016+.028*rings+.022*grain)*tracks;
  c+=env*(.196*broad+.145*gleam+.085*crossLight)*(.5+.83*rings)*tracks;
  c+=mix(tint.rgb,ivory,.37)*.086*band(sin(axis-1.07),0.,.43);
@@ -106,7 +109,7 @@ vec4 trace(vec3 o,vec3 d,float lod){
  }
  vec3 p=o+d*t;
  vec3 col;
- if(t==n.z){col=front(p.xy,lod);}
+ if(t==n.z){col=front(p.xy,lod);if(o.z<0.){float edge=max(abs(p.x),abs(p.y));col=vec3(.082,.065,.059)+tint.rgb*.127+.027*noise(gl_FragCoord.xy)+.21*ivory*stripe(edge-.466,.001); }}
  else{
   float s=p.z+.018;
   float rim=min(s,.036-s);

@@ -47,6 +47,10 @@ func (d *display) header(a *player, i *input) {
 	w, k := d.w, d.k
 	y := float32(37) * k
 	d.brand(44*k, y, k)
+	if i.button("more", "播放设置  Ctrl+,", 172*k, y, k, sub) {
+		a.options = true
+		i.pressed = false
+	}
 	x := w / 2
 	tw := 97 * k
 	x -= tw * .5
@@ -151,6 +155,7 @@ func (d *display) shelf(a *player, i *input, js []jewel, dt float32) {
 			a.lastWheel = time.Now()
 		}
 		if i.pressed && len(js) > 0 {
+			a.velocity = 0
 			a.drag = "deck"
 			a.dragX = i.x
 			a.dragY = i.y
@@ -169,7 +174,9 @@ func (d *display) shelf(a *player, i *input, js []jewel, dt float32) {
 				a.liftByHand = clamp((a.dragY-i.y)/(h*.18), 0, 1)
 			}
 			if len(a.tracks) > 1 && abs(delta) > max(4*k, abs(a.dragY-i.y)) {
-				a.offset = clamp(delta/min(h*.32, 260*k), -1, 1)
+				next := clamp(delta/min(h*.32, 260*k), -1, 1)
+				a.velocity = mix(a.velocity, (next-a.offset)/max(.001, dt), .38)
+				a.offset = next
 			} else {
 				a.offset = 0
 			}
@@ -177,10 +184,12 @@ func (d *display) shelf(a *player, i *input, js []jewel, dt float32) {
 			a.drag = ""
 			if a.liftByHand > .54 && a.dragIndex == a.at && abs(delta) < 72*k {
 				a.immerse()
-			} else if abs(delta) > 44*k && abs(delta) >= abs(a.dragY-i.y) {
+			} else if (abs(delta) > 44*k || abs(delta) > 18*k && a.velocity*delta > 0 && abs(a.velocity) > 1.6) && abs(delta) >= abs(a.dragY-i.y) {
 				a.finishSlide(delta / min(h*.32, 260*k))
 			} else if abs(delta) > 5*k || abs(i.y-a.dragY) > 5*k {
 				return
+			} else if a.flipped {
+				a.flipped = false
 			} else if a.dragIndex == a.at {
 				a.toggle()
 			} else if a.dragIndex >= 0 {
@@ -207,33 +216,39 @@ func (d *display) shelf(a *player, i *input, js []jewel, dt float32) {
 func (d *display) lyrics(a *player, i *input) {
 	k, w, h := d.k, d.w, d.h
 	cx, cy := w*.708, h*.367
-	pos := a.line()
+
 	if len(a.lines) == 0 {
 		d.label("暂无同步歌词", cx, cy, 19*k, sub)
 		return
 	}
-	spacing := min(53*k, h*.064)
-	for z := -3; z <= 3; z++ {
-		idx := pos + z
-		if idx < 0 || idx >= len(a.lines) {
-			continue
-		}
-		y := cy + (float32(idx)-a.row)*spacing
-		size := 17 * k
-		col := alpha(sub, (.87-.185*abs(float32(z)))*a.lyricsMode)
-		weight := 400
-		if z == 0 {
-			col = alpha(white, a.lyricsMode)
-			size = 23 * k
-			weight = 700
-		}
-		if i.hit(cx, y, w*.45, spacing-1) {
+	d.verses(a, i, cx, cy, w*.46, h*.148, h*.593, .5)
+	y := h * .671
+	for j, s := range []string{languages[a.language], "−", fmt.Sprintf("%+.1f s", float64(a.delay)/1000), "+", "桌面歌词"} {
+		x := cx + []float32{-127, -61, -6, 49, 122}[j]*k
+		width := []float32{74, 36, 72, 36, 92}[j] * k
+		hot := i.hit(x, y, width, 36*k)
+		col := sub
+		if hot || j == 4 && a.desktop || j == 0 {
 			col = accent
-			if i.pressed {
-				a.seek(a.lines[idx].sec)
+		}
+		if hot || j == 0 || j == 4 {
+			box(x-width/2, y-16*k, width, 32*k, 15*k, alpha(col, .07+.08*flag(hot)))
+		}
+		d.label(s, x, y, 14*k, col)
+		if hot && i.pressed {
+			switch j {
+			case 0:
+				a.language = (a.language + 1) % 3
+			case 1:
+				a.adjustDelay(-100)
+			case 2:
+				a.adjustDelay(-a.delay)
+			case 3:
+				a.adjustDelay(100)
+			case 4:
+				a.desktop = !a.desktop
 			}
 		}
-		d.text(a.lines[idx].text, cx, y, size, .5, w*.47, weight, 0, col)
 	}
 }
 func (d *display) meta(a *player) {
@@ -249,8 +264,9 @@ func (d *display) meta(a *player) {
 	d.text(t.artist, left, h*.885+rise, 16*k, 0, w*.235, 400, 0, alpha(sub, fade))
 	if !a.showLyrics && len(a.lines) > 0 {
 		idx := a.line()
-		if pos, _ := a.position(); pos >= a.lines[idx].sec {
-			d.text(a.lines[idx].text, w-35*k, h*.831, 16.5*k, 1, w*.244, 500, 0, alpha(accent, fade))
+		if pos, _ := a.position(); pos >= a.lineTime(idx) {
+			main, _ := a.lines[idx].pair(a.language)
+			d.text(main, w-35*k, h*.831, 16.5*k, 1, w*.244, 500, 0, alpha(accent, fade))
 		}
 	}
 }
@@ -433,26 +449,78 @@ func (d *display) queue(a *player, i *input) {
 	box(0, 0, w, h, 0, alpha(rl.Black, .48*a.drawer))
 	box(x, 0, pw, h, 0, C4{R: 24, G: 23, B: 25, A: 255})
 	line(x, 0, x, h, 1, alpha(white, .12))
-	d.text(fmt.Sprintf("播放列表   %d", len(a.tracks)), x+28*k, 42*k, 19*k, 0, 0, 700, 0, white)
+	ids := a.filtered()
+	label := fmt.Sprintf("全部   %d", len(ids))
+	if len(a.queue) > 0 && !a.starred && !a.searching {
+		label = fmt.Sprintf("队列 %d   ·   全部 %d", len(a.queue), len(ids))
+	}
+	if a.starred {
+		label = fmt.Sprintf("收藏   %d", len(ids))
+	}
+	if a.searching {
+		label = a.query + "│"
+		if a.query == "" {
+			label = "歌名、歌手、专辑  │"
+		}
+	}
+	d.text(label, x+21*k, 42*k, 16*k, 0, pw-179*k, 600, 0, white)
+	if i.hit(x+90*k, 42*k, 155*k, 38*k) && i.pressed {
+		a.find()
+	}
+	if i.button("search", "搜索  Ctrl+F", x+pw-151*k, 42*k, k, sub) {
+		a.find()
+	}
+	col := sub
+	if a.starred {
+		col = accent
+	}
+	if i.button("star", "只看收藏", x+pw-112*k, 42*k, k, col) {
+		a.starred = !a.starred
+		a.dirty = true
+		a.scroll = 0
+	}
+	if i.button("save", "导出当前列表", x+pw-73*k, 42*k, k, sub) && len(ids) > 0 {
+		if path := exportPath(); path != "" {
+			if exportList(path, a.tracks, ids) != nil {
+				a.notice("无法写入 M3U8")
+			} else {
+				a.notice("已保存播放列表")
+			}
+		}
+	}
+	if len(ids) == 0 {
+		msg := "没有匹配的音乐"
+		if a.indexing {
+			msg = "正在读取专辑信息"
+		}
+		d.label(msg, x+pw/2, h*.42, 16*k, sub)
+	}
 	if i.button("close", "", x+pw-35*k, 42*k, k, white) || i.x < x && i.pressed {
 		a.list = false
 		return
 	}
 	row := 68 * k
 	visible := max(1, int((h-88*k)/row))
-	a.scroll = min(max(0, len(a.tracks)-visible), max(0, a.scroll-int(math.Round(float64(i.wheel)))))
-	for z := 0; z < visible && a.scroll+z < len(a.tracks); z++ {
-		j := a.scroll + z
+	a.scroll = min(max(0, len(ids)-visible), max(0, a.scroll-int(math.Round(float64(i.wheel)))))
+	for z := 0; z < visible && a.scroll+z < len(ids); z++ {
+		j := ids[a.scroll+z]
 		t := a.tracks[j]
 		a.request(j)
 		y := 107*k + row*float32(z)
-		hit := i.hit(x+pw/2, y, pw-28*k, row-3*k)
+		star := alpha(sub, .5)
+		if t.favorite {
+			star = accent
+		}
+		if i.button("star", "收藏", x+pw-35*k, y, .86*k, star) {
+			a.favorite(t)
+			return
+		}
+		hit := i.hit(x+pw/2-22*k, y, pw-72*k, row-3*k)
 		if hit || j == a.at {
 			box(x+14*k, y-row/2+2*k, pw-28*k, row-4*k, 10*k, alpha(accent, .09+.05*flag(hit)))
 		}
 		if hit && i.pressed {
-			a.selectTrack(j, 0, true)
-			a.list = false
+			a.playResult(ids, j)
 		}
 		col := white
 		if j == a.at {
@@ -465,16 +533,20 @@ func (d *display) queue(a *player, i *input) {
 		}
 		d.text(t.title, x+85*k, y-11*k, 15*k, 0, pw-154*k, 600, 0, col)
 		d.text(t.artist, x+85*k, y+12*k, 13*k, 0, pw-153*k, 400, 0, sub)
-		d.text(t.format, x+pw-30*k, y, 12*k, 1, 0, 500, 1, sub)
+
 	}
-	if len(a.tracks) > visible {
+	if len(ids) > visible {
 		height := h - 90*k
-		unit := height / float32(len(a.tracks))
+		unit := height / float32(len(ids))
 		box(w-6, 75*k+float32(a.scroll)*unit, 3, unit*float32(visible), 2, alpha(white, .32))
 	}
 }
 func (d *display) render(a *player, i *input, dt float32) {
 	a.frame++
+	if a.mini {
+		d.miniView(a, i, dt)
+		return
+	}
 	js := d.layout(a)
 	rl.BeginDrawing()
 	rl.ClearBackground(dark)
@@ -486,7 +558,7 @@ func (d *display) render(a *player, i *input, dt float32) {
 			rl.ShowCursor()
 		}
 	}
-	i.blocked = quiet || a.list || a.tuning || a.drawer > .01
+	i.blocked = a.options || quiet || a.list || a.tuning || a.drawer > .01
 	d.scene(a, js)
 	if a.focus {
 		visibility = ease(.23, .69, a.journey)
@@ -507,13 +579,17 @@ func (d *display) render(a *player, i *input, dt float32) {
 		d.controls(a, i)
 	}
 	visibility = 1
-	if a.drawer > .01 {
+	if a.drawer > .01 && !a.options {
 		i.blocked = !a.list
 		d.queue(a, i)
 	}
-	if a.tuning || a.console > 0 {
+	if (a.tuning || a.console > 0) && !a.options {
 		i.blocked = !a.tuning
 		d.equalizer(a, i)
+	}
+	if a.options {
+		i.blocked = false
+		d.preferences(a, i)
 	}
 	if time.Now().Before(a.until) && !i.volumeTip {
 		i.tip = a.message
