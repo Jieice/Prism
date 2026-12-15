@@ -3,7 +3,7 @@ in vec4 point;
 in vec3 normal;
 flat in vec3 eye;
 uniform sampler2D roomMap,depthMap;
-uniform vec4 shadowView;
+uniform vec4 shadowView,controls;
 float occlusion(vec3 p){
  vec3 projected=vec3((p.xy-p.z*shadowView.xy)*vec2(.444,.515)+.5,.50-p.z);
  vec2 uv=projected.xy;
@@ -138,11 +138,26 @@ void main(){
     vec2 dx=vec2(.014*rough,0.);
     bounced=.25*(texture(roomMap,uv+dx).rgb+texture(roomMap,uv-dx).rgb+texture(roomMap,uv+dx.yx).rgb+texture(roomMap,uv-dx.yx).rgb);
   }
+  if(controls.w>.5)bounced=bounced.bgr;
   float fresnel=pow(1.-sat(dot(n,v)),4.);
   c+=bounced*(metal?.36:(material==7?.095:.042))*(.58+fresnel);
   c+=light*(.27*gloss(n,v,l,rough,f0)+.12*gloss(n,v,normalize(vec3(-.49,.48,1.)),.43,f0));
   c*=.93+.17*sat(dot(n,l));
-  c*=1.-.49*shade;
+  c*=1.-.64*shade;
+  vec3 key=lighting.x<.5?vec3(.55,.78,1.):light;
+  float streak=p.x+.37*p.y;
+  float shaft=band(streak,-.23,.176)+.42*band(streak,.345,.09);
+  if(material==7 && length(p.xy)>.16){
+    float a=atan(p.y,p.x)+.05*sin(8.*length(p.xy));
+    float gleam=band(sin(a+.93),0.,.17)+.53*band(sin(a+.69),0.,.028);
+    c=c*vec3(.74,.83,1.02)+(.10+.42*gleam)*bounced+.24*gleam*key*(.55+sat(n.z));
+    c+=.14*shaft*key*sat(n.z);
+  }
+  if(metal)c=c*1.08+.24*key*band(r.x,-.33,.13)+.18*warm*band(r.x,.48,.18);
+  if(material==0)c=c*vec3(1.11,.93,.88)+.17*shaft*key*sat(n.z);
+  c*=1.-.24*band(streak,.04,.052)*sat(n.z);
+  c+=.10*light*band(p.x-.24*p.y,.59,.043)*sat(n.z);
  }
+ if(material==5 && p.x<0.)c=mix(vec3(.24,.09,.035),vec3(1.,.72,.26),controls.z);
  finalColor=vec4(c*mix(1.,state.z,state.y),state.z);
 }

@@ -81,6 +81,7 @@ func TestLibrarySession(t *testing.T) {
 	a.q[1] = 1.8
 	a.balance = .11
 	a.advanced, a.quietRack = true, true
+	a.wallpaper = filepath.Join(dir, "全景.mp4")
 	if e := a.savePrefs(true); e != nil {
 		t.Fatal(e)
 	}
@@ -89,7 +90,7 @@ func TestLibrarySession(t *testing.T) {
 	b.sleep(true)
 	b.loadPrefs(path)
 	b.append(paths, false)
-	if !b.advanced || !b.quietRack || !b.remember || !b.muted || b.vol != a.vol || b.eq != a.eq || b.delay != 300 || b.at != 1 || !b.current().favorite || math.Abs(b.song.time()-.85) > .001 || b.balance != a.balance || b.q != a.q || b.freq != a.freq || b.playing {
+	if !b.wideView || b.wallpaper != a.wallpaper || !b.advanced || !b.quietRack || !b.remember || !b.muted || b.vol != a.vol || b.eq != a.eq || b.delay != 300 || b.at != 1 || !b.current().favorite || math.Abs(b.song.time()-.85) > .001 || b.balance != a.balance || b.q != a.q || b.freq != a.freq || b.playing {
 		t.Fatal("session restore")
 	}
 	if e := b.savePrefs(false); e != nil {
@@ -98,7 +99,7 @@ func TestLibrarySession(t *testing.T) {
 	c := newPlayer()
 	defer c.close()
 	c.loadPrefs(path)
-	if c.remember || len(c.favorites) > 0 || c.resumePath != "" {
+	if c.wallpaper != "" || c.remember || len(c.favorites) > 0 || c.resumePath != "" {
 		t.Fatal("disable memory")
 	}
 }
@@ -194,6 +195,13 @@ func TestWindowsStudio(t *testing.T) {
 	a.options = true
 	wait(2)
 	snap(t, "settings")
+	for _, wide := range []bool{false, true} {
+		k := min(d.k, d.h/640)
+		step(&input{x: d.w*.5 + mix(-64, 38, flag(wide))*k, y: d.h*.5 + 146*k, pressed: true})
+		if a.wideView != wide {
+			t.Fatal("layout", wide)
+		}
+	}
 	a.options = false
 	a.flipSleeve()
 	wait(56)

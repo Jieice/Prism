@@ -62,10 +62,11 @@ graph=b.context.evaluated_depsgraph_get();verts={};idx=[]
 for o in b.context.scene.objects:
     if o.type!='MESH':continue
     obj=o.evaluated_get(graph);mesh=obj.to_mesh();mesh.calc_loop_triangles();mat=o.matrix_local;nm=mat.to_3x3();normals=mesh.corner_normals
+    part=1 if o.parent==pivot else 2 if o.name in ('Fader','Mark') else 3 if o.name.startswith('Index') else 0
     for tri in mesh.loop_triangles:
         for loop in tri.loops:
             p=mat@mesh.vertices[mesh.loops[loop].vertex_index].co;n=nm@normals[loop].vector
-            data=struct.pack('<6hBB',*[round(t*30000) for t in (*p,*n)],o['finish'],int(o.parent==pivot));idx.append(verts.setdefault(data,len(verts)))
+            data=struct.pack('<6hBB',*[round(t*30000) for t in (*p,*n)],o['finish'],part);idx.append(verts.setdefault(data,len(verts)))
     obj.to_mesh_clear()
 assert len(verts)<65536,len(verts)
 raw=struct.pack('<II',len(verts),len(idx))+b''.join(verts)+struct.pack(f'<{len(idx)}H',*idx)

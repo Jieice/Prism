@@ -79,6 +79,8 @@ type player struct {
 
 func newPlayer() *player {
 	a := &player{previous: -1, hover: map[int]float32{}, chrome: 1, lift: 1, seen: map[string]int{}, vol: .68, at: -1, hovered: -1, results: make(chan envelope, 1), files: make(chan []string, 8), hue: [3]float32{.39, .22, .45}}
+	a.wideView = true
+	a.resetMonitors()
 	a.favorites = map[string]bool{}
 	a.startArtwork()
 	volume(a.vol * a.sleepGain())
@@ -442,7 +444,7 @@ func (a *player) update(dt float32) {
 			a.step(1, true)
 		}
 	}
-	if on := a.tuning && !a.sleeping; on != a.metering {
+	if on := (a.tuning || a.focus && a.playing) && !a.sleeping; on != a.metering {
 		setMeter(on)
 		a.metering = on
 	}
@@ -471,8 +473,11 @@ func (a *player) update(dt float32) {
 			}
 		}
 	}
-	if a.tuning {
-		levels := meterLevels()
+	if a.tuning || a.focus {
+		var levels [2]float32
+		if a.metering {
+			levels = meterLevels()
+		}
 		for j, v := range levels {
 			target := clamp((20*float32(math.Log10(float64(max(v, .001))))+40)/40, 0, 1)
 			a.meters[j] = towards(a.meters[j], target, dt*mix(5, 24, flag(target > a.meters[j])))
@@ -623,7 +628,7 @@ func (a *player) sleep(on bool) {
 	pos, _ := a.position()
 	if on {
 		a.stopChime()
-		a.drag = ""
+		a.cancelDrag()
 		a.offset, a.returnSpeed = 0, 0
 		a.liftByHand = 0
 		a.held = nil

@@ -85,7 +85,7 @@ func (a *player) askSystem() {
 		return
 	}
 	a.identify = &identification{system: true}
-	a.drag = ""
+	a.cancelDrag()
 	a.options = false
 }
 func (a *player) startListening() {

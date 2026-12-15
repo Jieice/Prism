@@ -2,6 +2,7 @@
 in vec3 vertexPosition,vertexNormal;
 in vec2 vertexTexCoord;
 uniform vec4 pose,solo,region,shadowView;
+uniform vec4 controls;
 out vec4 point;
 out vec3 normal;
 flat out vec3 eye;
@@ -12,7 +13,13 @@ void main(){
  vec3 p=vertexPosition*vec3(1.,-1.,1.);
  normal=vertexNormal*vec3(1.,-1.,1.);
  material=int(vertexTexCoord.x+.5);
- if(vertexTexCoord.y>.5){p=swivel(p)+vec3(.536,-.361,.061);normal=swivel(normal);}
+ int part=int(vertexTexCoord.y+.5);
+ if(part==1){p=swivel(p)+vec3(.536,-.361,.061);normal=swivel(normal);}
+ if(part==2)p.y+=mix(-.199,.241,pose.w)-.055;
+ if(part==3){
+    bool left=p.x<.59;vec2 center=vec2(left?.512:.656,.445);
+    p.xy=center+turn(left?controls.y*2.26+.71:controls.x*4.52-2.98)*(p.xy-center);
+ }
  point=vec4(p,1.);
  // 沿入射光将世界坐标投影到光源平面，阴影和实体共享唱臂变换。
  vec3 projected=vec3((p.xy-p.z*shadowView.xy)*vec2(.444,.515)+.5,.50-p.z);

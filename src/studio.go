@@ -8,7 +8,7 @@ import (
 
 var scenes = [...]string{"外滩夜雨", "山野晴昼", "湖畔落日"}
 
-func (a *player) setScene(n int) { a.light = n; a.artRevision++ }
+func (a *player) setScene(n int) { a.light = n; a.wallpaper = ""; a.artRevision++ }
 func (a *player) find() {
 	if !a.list {
 		a.openList()
@@ -26,8 +26,8 @@ func (a *player) flipSleeve() {
 	a.flipped = !a.flipped
 }
 func (d *display) preferences(a *player, i *input) {
-	k := min(d.k, d.h/600)
-	w, h := 540*k, 551*k
+	k := min(d.k, d.h/640)
+	w, h := 540*k, 606*k
 	x, y := (d.w-w)/2, (d.h-h)/2
 	box(0, 0, d.w, d.h, 0, alpha(rl.Black, .6))
 	d.glow(d.w/2, d.h/2, w*2, h*2, alpha(rl.Black, .8))
@@ -69,7 +69,7 @@ func (d *display) preferences(a *player, i *input) {
 	}
 	for j, s := range scenes {
 		u := 212 + 118*float32(j)
-		if btn(u, 158, 106, s, j == a.light) {
+		if btn(u, 158, 106, s, j == a.light && a.wallpaper == "") {
 			a.setScene(j)
 		}
 		if btn(u, 217, 106, languages[j], j == a.language) {
@@ -106,7 +106,19 @@ func (d *display) preferences(a *player, i *input) {
 			a.stopChime()
 		}
 	}
-	d.text("开启记忆后，画质、换片音和播放进度保存在 Prism.json", x+33*k, y+444*k, 13*k, 0, w-60*k, 400, 0, sub)
+	d.label("沉浸背景", x+64*k, y+449*k, 15*k, white)
+	if btn(206, 449, 92, "房间", !a.wideView) {
+		a.setWide(false)
+	}
+	if btn(308, 449, 92, "全景", a.wideView && a.wallpaper == "") {
+		a.wallpaper = ""
+		a.setWide(true)
+	}
+	if btn(438, 449, 134, "图片或视频", a.wideView && a.wallpaper != "") {
+		a.browseWallpaper()
+		return
+	}
+	d.text("可拖入本地图片或视频，视频始终静音。按 G 对比画质。", x+33*k, y+496*k, 13*k, 0, w-60*k, 400, 0, sub)
 	s := "开启记忆"
 	if a.remember {
 		s = "关闭并清空"
@@ -118,13 +130,13 @@ func (d *display) preferences(a *player, i *input) {
 			a.notice("无法保存，请检查程序目录及 Prism.json")
 		}
 	}
-	if btn(105, 501, 144, "翻转封套  B", a.flipped) {
+	if btn(105, 556, 144, "翻转封套  B", a.flipped) {
 		a.flipSleeve()
 	}
-	if btn(267, 501, 151, "搜索  Ctrl+F", false) {
+	if btn(267, 556, 151, "搜索  Ctrl+F", false) {
 		a.find()
 	}
-	if btn(431, 501, 145, "调音台  E", a.tuning) {
+	if btn(431, 556, 145, "调音台  E", a.tuning) {
 		a.openEQ()
 	}
 }

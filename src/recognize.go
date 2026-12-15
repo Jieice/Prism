@@ -70,7 +70,7 @@ func (a *player) askRecognition(pos float64) {
 	start := max(0, min(pos, dur-clipSeconds))
 	a.identify = &identification{track: a.current(), start: start, end: min(dur, start+clipSeconds)}
 	a.options = false
-	a.drag = ""
+	a.cancelDrag()
 }
 func (a *player) confirmRecognition() {
 	q := a.identify

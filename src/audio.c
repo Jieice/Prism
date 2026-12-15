@@ -249,8 +249,29 @@ int sampleBlock(Source* s,float* out,int frames){
     if(n<frames)s->eof=1;
     return n;
 }
+static float field[4]={1,0,0,1}, destination[4]={1,0,0,1};
+static int smoothing;
+void speakerMix(float ll,float lr,float rl,float rr){
+    AcquireSRWLockExclusive(&guard);
+    destination[0]=ll;destination[1]=lr;destination[2]=rl;destination[3]=rr;
+    smoothing=active?rate/50:0;
+    if(!smoothing)memcpy(field,destination,sizeof(field));
+    ReleaseSRWLockExclusive(&guard);
+}
+static void stereo(float *out,int n){
+    if(!smoothing && field[0]==1 && field[3]==1 && field[1]==0 && field[2]==0)return;
+    for(int j=0;j<n;j++,out+=2){
+        if(smoothing){
+            for(int k=0;k<4;k++)field[k]+=(destination[k]-field[k])/smoothing;
+            smoothing--;
+        }
+        float l=out[0],r=out[1];
+        out[0]=l*field[0]+r*field[1];out[1]=l*field[2]+r*field[3];
+    }
+}
 static void process(float *out,int n){
     applyEQ(out,n);
+    stereo(out,n);
     if(!metering && !remaining && !levelFrames && !panFrames && !fadeIn && !fadeOut && pan==0){
         const float scale=gain*level;
         for(int i=0;i<n*2;++i)out[i]*=scale;

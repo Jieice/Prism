@@ -60,3 +60,9 @@ int endListen(void *ptr,void *dst);
 #define CUE_SAMPLES 4080
 int playCue(const float *data,const uint16_t *id);
 void stopCue(void);
+int pickWallpaper(void *window,uint16_t *path,int limit);
+void *movieOpen(const uint16_t *path,int *w,int *h);
+int movieRead(void *handle,void *dst,int64_t *time100ns);
+int movieRestart(void *handle);
+void movieClose(void *handle);
+void speakerMix(float ll,float lr,float rl,float rr);

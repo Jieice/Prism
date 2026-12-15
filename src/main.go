@@ -37,7 +37,11 @@ func (a *player) keys() bool {
 		}
 	}
 	if paths := dropPaths(); len(paths) > 0 {
-		a.add(paths)
+		if len(paths) == 1 && wallpaperKind(paths[0]) != "" && !a.mini && a.identify == nil && a.findArt == nil {
+			a.chooseWallpaper(paths[0])
+		} else {
+			a.add(paths)
+		}
 		event = true
 	}
 	// 按下和松开可能同时进入一帧，依次处理队列里的每次按下。
@@ -85,6 +89,16 @@ func (a *player) keys() bool {
 			a.miniMode()
 		}
 		switch key {
+		case rl.KeyW:
+			if a.focus {
+				a.setWide(!a.wideView)
+			}
+		case rl.KeyG:
+			if a.focus {
+				a.advanced = !a.advanced
+				a.artRevision++
+				a.notice([]string{"轻量画质", "高级画质"}[int(flag(a.advanced))])
+			}
 		case rl.KeyH:
 			if a.focus {
 				a.setScene((a.light + 1) % len(scenes))
@@ -111,6 +125,7 @@ func (a *player) keys() bool {
 				if a.mini {
 					a.miniMode()
 				}
+				a.cancelDrag()
 				a.options = !a.options
 				a.tuning = false
 				a.list = false
@@ -290,7 +305,7 @@ func main() {
 			rl.PollInputEvents()
 			continue
 		}
-		if event || a.flip != flag(a.flipped) || a.playing || a.drag != "" || now.Before(a.until) || now.Before(a.volumeUntil) || a.reveal < 1 || a.journey != flag(a.focus) || a.console != flag(a.tuning) || a.speed != flag(a.playing) || (a.focus && a.lift != flag(!a.playing)) || (a.chrome > 0 && a.chrome < 1) {
+		if event || (a.focus && d.wall.stream != nil && d.wall.texture.ID == 0) || a.flip != flag(a.flipped) || a.playing || a.drag != "" || now.Before(a.until) || now.Before(a.volumeUntil) || a.reveal < 1 || a.journey != flag(a.focus) || a.console != flag(a.tuning) || a.speed != flag(a.playing) || (a.focus && a.lift != flag(!a.playing)) || (a.chrome > 0 && a.chrome < 1) {
 			animateUntil = now.Add(820 * time.Millisecond)
 		}
 		if now.After(animateUntil) {

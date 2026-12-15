@@ -10,9 +10,10 @@ func (a *player) immerse() {
 	a.options = false
 	a.flipped = false
 	a.focus = !a.focus
+	a.applyMonitors()
 	a.list, a.tuning = false, false
 	a.drawer = 0
-	a.drag = ""
+	a.cancelDrag()
 	a.activity = time.Now()
 	a.chrome = 1
 	cinema(a.focus)
@@ -34,7 +35,7 @@ func (a *player) back() {
 	default:
 		a.showLyrics = false
 	}
-	a.drag = ""
+	a.cancelDrag()
 }
 func (a *player) openList() {
 	a.options = false
@@ -45,7 +46,7 @@ func (a *player) openList() {
 	a.list = !a.list
 	a.tuning = false
 	a.scroll = max(0, a.at-2)
-	a.drag = ""
+	a.cancelDrag()
 }
 func (a *player) openEQ() {
 	a.options = false
@@ -55,10 +56,14 @@ func (a *player) openEQ() {
 	}
 	a.list = false
 	a.drawer = 0
-	a.drag = ""
+	a.cancelDrag()
 }
 func (d *display) discSize(a *player) (float32, float32, float32) {
-	s := min(d.w*.427, d.h*.614)
+	if a.wideView {
+		s := min(d.w*.278, d.h*.387)
+		return d.w*.5 - .098*s, d.h * .622, s
+	}
+	s := min(d.w*.402, d.h*.573)
 	return d.w*.5 - .098*s, d.h * .511, s
 }
 func (d *display) platter(a *player, tex rl.Texture2D) {
@@ -106,6 +111,9 @@ func (d *display) focusView(a *player, i *input) {
 		return
 	}
 	cx, cy, size := d.discSize(a)
+	if d.interact(a, i) {
+		i.blocked = true
+	}
 	if math.Hypot(float64(i.x-cx), float64(i.y-cy-.022*size)/.485) < float64(size*.50) && !i.blocked {
 		i.hand = true
 		if i.pressed {
@@ -131,6 +139,27 @@ func (d *display) cinemaHeader(a *player, i *input) {
 	if i.button("more", "聆听设置  Ctrl+,", 172*k, 39*k, k, white) {
 		a.options = true
 		i.pressed = false
+	}
+	for j, b := range []string{map[bool]string{true: "房间  W", false: "全景  W"}[a.wideView], "选壁纸", map[bool]string{true: "高级  G", false: "轻量  G"}[a.advanced], "音箱复位"} {
+		bx := (244 + float32(j)*92) * k
+		hot := i.hit(bx, 39*k, 86*k, 36*k)
+		box(bx-42*k, 22*k, 84*k, 34*k, 16*k, alpha(dark, .56+.28*flag(hot)))
+		d.label(b, bx, 39*k, 14*k, accent)
+		if hot && i.pressed {
+			i.pressed = false
+			switch j {
+			case 0:
+				a.setWide(!a.wideView)
+			case 1:
+				a.browseWallpaper()
+			case 2:
+				a.advanced = !a.advanced
+				a.artRevision++
+			case 3:
+				a.resetMonitors()
+				a.notice("音箱已复位，恢复原始立体声")
+			}
+		}
 	}
 	x, y := d.w-96*k, 39*k
 	hit := i.hit(x, y, 140*k, 42*k)

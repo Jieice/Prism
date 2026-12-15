@@ -16,6 +16,11 @@ import (
 )
 
 type extras struct {
+	wideView                bool
+	wallpaper               string
+	monitors                [2]monitor
+	heldMonitor             monitor
+	knobStart, scrub        float32
 	advanced, quietRack     bool
 	wheelCarry, returnSpeed float32
 	queue                   []int
@@ -256,6 +261,8 @@ func (a *player) filtered() []int {
 }
 
 type preferences struct {
+	Layout                                   string
+	Wallpaper                                string
 	Advanced, QuietRack                      bool
 	Version                                  int
 	Remember                                 bool
@@ -286,6 +293,10 @@ func (a *player) loadPrefs(path string) {
 	}
 	a.remember = true
 	a.advanced, a.quietRack = p.Advanced, p.QuietRack
+	a.wideView = p.Layout != "room"
+	if a.wideView && validWallpaper(p.Wallpaper) {
+		a.wallpaper = p.Wallpaper
+	}
 	a.vol = clamp(p.Volume, 0, 1)
 	a.muted = p.Muted
 	a.normalize = p.Normalize
@@ -335,6 +346,11 @@ func (a *player) savePrefs(on bool) error {
 		p.Language = a.language
 		p.Delay = a.delay
 		p.Light = a.light
+		p.Layout = "room"
+		if a.wideView {
+			p.Layout = "wide"
+			p.Wallpaper = a.wallpaper
+		}
 		p.Advanced, p.QuietRack = a.advanced, a.quietRack
 		if t := a.current(); t != nil {
 			p.Track = t.path

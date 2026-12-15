@@ -187,12 +187,16 @@ func (d *display) layout(a *player) []jewel {
 			lift = 1
 			brightness = 1
 			tr := ease(0, .54, jn)
-			x = mix(x, w*.128, tr)
-			y = mix(y, h*.48, tr) - .043*h*arch(tr)
+			sx, sy, sh := float32(.185), float32(.636), float32(.176)
+			if a.wideView {
+				sx, sy, sh = .302, .688, .136
+			}
+			x = mix(x, w*sx, tr)
+			y = mix(y, h*sy, tr) - .043*h*arch(tr)
 			angle = mix(angle, -.14, tr)
 			roll = mix(roll, 0, tr)
 			pitch = mix(pitch, -.11, tr)
-			size = mix(size, min(w*.171, h*.302), tr)
+			size = mix(size, min(w*.104, h*sh), tr)
 			ext = 0
 		}
 		if id == at && a.flip > 0 {
@@ -280,7 +284,7 @@ func (d *display) rail(a *player) {
 	d.glow(w*.125, h*.662, w*.29, h*.065, alpha(rl.Black, .62*fade))
 	d.glow(w*.875, h*.662, w*.29, h*.065, alpha(rl.Black, .62*fade))
 	sh := d.rack
-	sh.params("lighting", float32(a.light), a.pan, 0, fade)
+	sh.params("lighting", float32(a.light), a.pan, flag(a.advanced), fade)
 	rl.BeginShaderMode(sh.Shader)
 	draw(d.guard, 0, h*(.5+(1-fade)*.095), w, h*198/1080, white)
 	rl.EndShaderMode()
@@ -363,6 +367,7 @@ func (d *display) scene(a *player, js []jewel) {
 	if a.towardDeck > 0 && a.current() != nil {
 		d.dropRack()
 		d.drawInterior(a)
+		d.drawMonitors(a, false)
 	} else {
 		d.dropInterior()
 	}
@@ -399,5 +404,6 @@ func (d *display) scene(a *player, js []jewel) {
 
 	if a.journey >= .19 {
 		d.platter(a, tex)
+		d.drawMonitors(a, true)
 	}
 }

@@ -21,7 +21,10 @@ vec3 front(vec2 p,float lod){
  if(lighting.z>.5){
    float tooth=noise(floor(uv*720.))-.5;
    float coat=band(l+.009*tooth,.21,.049)+.56*band(l,.31,.027);
-   col+=rimLight*(.058*coat+.016*tooth+.12*band(edge,.002,.0016));
+   float pane=l+.23*solo.w;
+   float gloss=.14*band(pane,.52,.19)+.07*band(pane,.39,.023)+.08*band(pane,1.34,.16);
+   col*=1.-.15*smoothstep(.61,1.,y);
+   col+=rimLight*(1.-col)*(.17*coat+gloss+.022*tooth+.32*band(edge,.002,.002));
  }
  return col;
 }

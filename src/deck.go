@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"embed"
 	"encoding/binary"
+	"fmt"
 	"io"
 
 	rl "github.com/gen2brain/raylib-go/raylib"
@@ -13,7 +14,7 @@ import (
 //go:embed assets/deck.gz
 var deckData []byte
 
-//go:embed assets/room*.jpg
+//go:embed assets/room*.jpg assets/view*.jpg
 var rooms embed.FS
 
 //go:embed shaders/deck.vs
@@ -156,7 +157,11 @@ func (d *display) drawDeck(a *player, x, y, size, pitch, yaw, roll, opacity, lif
 	progress := clamp(float32(pos/max(.01, dur)), 0, 1)
 	sh := m.surface
 	sh.params("lighting", float32(a.light), a.elapsed, flag(a.advanced), flag(a.advanced && d.environment.ID != 0))
-	sh.params("pose", yaw, pitch, roll, 0)
+	sh.params("controls", a.audibleVolume(), a.balance, flag(a.playing), flag(d.wall.video))
+	if a.drag == "fader" {
+		progress = a.scrub
+	}
+	sh.params("pose", yaw, pitch, roll, progress)
 	sh.params("state", a.rotation, flag(aa), opacity, flag(t.tex.ID > 0))
 	sh.params("solo", 1, mix(1.70+.666*progress, 1.375, ease(.13, 1, lift)), lift, record)
 	sh.params("tint", t.tint[0], t.tint[1], t.tint[2], pixel)
@@ -167,7 +172,7 @@ func (d *display) drawDeck(a *player, x, y, size, pitch, yaw, roll, opacity, lif
 	albedo.Texture = d.textureFor(t)
 	env := m.material.GetMap(rl.MapMetalness)
 	if a.advanced {
-		env.Texture = d.environment
+		env.Texture = d.scenery()
 	}
 	rl.EnableDepthTest()
 	keyX := [3]float32{-.83, .43, -.69}[a.light]
@@ -208,28 +213,44 @@ func (d *display) drawDeck(a *player, x, y, size, pitch, yaw, roll, opacity, lif
 		}
 	}
 }
+func (d *display) scenery() rl.Texture2D {
+	if d.wall.texture.ID != 0 {
+		return d.wall.texture
+	}
+	return d.environment
+}
 func (d *display) dropInterior() {
+	d.wall.close()
 	if d.environment.ID != 0 {
 		rl.UnloadTexture(d.environment)
 		d.environment = rl.Texture2D{}
 	}
 }
 func (d *display) drawInterior(a *player) {
-	if d.environment.ID == 0 || d.ambience != a.light {
+	if d.environment.ID == 0 || d.ambience != a.light || d.wideView != a.wideView {
 		d.dropInterior()
 		d.ambience = a.light
-		name := [...]string{"assets/room0.jpg", "assets/room1.jpg", "assets/room2.jpg"}[a.light]
+		d.wideView = a.wideView
+		name := fmt.Sprintf("assets/room%d.jpg", a.light)
+		if a.wideView {
+			name = fmt.Sprintf("assets/view%d.jpg", a.light)
+		}
 		data, err := rooms.ReadFile(name)
 		if err != nil {
 			panic(err)
 		}
 		d.environment = texture(rl.LoadImageFromMemory(".jpg", data, int32(len(data))))
 	}
+	if a.wideView {
+		d.wall.tick(a)
+	}
+	tex := d.scenery()
+	d.interior.params("wall", flag(a.wideView), flag(d.wall.video), float32(tex.Width)/float32(tex.Height), flag(d.wall.texture.ID != 0))
 	d.interior.params("tone", a.hue[0], a.hue[1], a.hue[2], a.towardDeck)
-	_, _, size := d.discSize(a)
-	d.interior.params("desk", size/d.h, ease(.13, .52, a.journey), flag(a.advanced), 0)
+	_, cy, size := d.discSize(a)
+	d.interior.params("desk", size/d.h, ease(.13, .52, a.journey), flag(a.advanced), cy/d.h)
 	d.interior.params("view", d.w/d.h, a.chrome, float32(a.light), a.elapsed)
 	rl.BeginShaderMode(d.interior.Shader)
-	draw(d.environment, 0, 0, d.w, d.h, white)
+	draw(tex, 0, 0, d.w, d.h, white)
 	rl.EndShaderMode()
 }

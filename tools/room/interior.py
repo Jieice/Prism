@@ -4,7 +4,7 @@ from pathlib import Path
 from mathutils import Vector
 from math import sin,cos,pi
 root=Path(__file__).resolve().parents[2]
-work=root/'.work/v242'
+work=root/'.work/v244'
 work.mkdir(parents=True,exist_ok=True)
 b.ops.wm.read_factory_settings(use_empty=True)
 s=b.context.scene
@@ -47,7 +47,7 @@ for x in [365,1486,1874]:
 box(960,16,5,2100,41,19,black,2)
 # Integrated amplifier and illuminated meters on the right.
 box(1533,-173,81,473,270,143,black,9)
-box(1164,-310,81,468,8,134,rubber,4)
+box(1533,-310,81,468,8,134,rubber,4)
 for x in (1364,1494):
     box(x,-315,109,112,5,51,gold,3);box(x,-319,109,106,5,46,paper,2)
     for i in range(-6,7):
@@ -55,13 +55,7 @@ for x in (1364,1494):
     beam((x,-324,90),(x-14,-324,119),1.2,black)
     for dx in (-31,5,41):cyl(x+dx,-325,49,11,17,gold,1,True)
 for x in (1621,1723):cyl(x,-328,80,38,33,gold,3,True)
-# Two-way bookshelf monitor.
-for x in (1215,1870):
-    box(x,-133,191,205,222,382,wood,7);box(x,-248,191,194,14,368,black,4)
-    for z,r in ((129,82),(289,45)):
-        for n,(k,m) in enumerate(((1,gold),(.974,black),(.88,rubber),(.76,black),(.71,rubber),(.37,black),(.32,gold if z>200 else rubber))):cyl(x,-257-n*3,z,r*k,5,m,2,True)
-        for k in range(6):cyl(x+r*.93*cos(k*pi/3),-264,z+r*.93*sin(k*pi/3),2,2,gold,0,True)
-    box(x,-257,356,31,4,6,gold,1)
+# The interactive monitors are drawn separately.
 # Opal mushroom light with a brushed brass stem.
 x,y=467,-110
 for r,z,h,m in [(67,10,20,black),(64,20,5,gold),(16,32,23,gold),(5,141,220,gold),(14,238,21,black)]:cyl(x,y,z,r,h,m,2)

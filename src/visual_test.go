@@ -94,6 +94,8 @@ func TestVisual(t *testing.T) {
 		t.Fatal("fade", a.chrome)
 	}
 	snap(t, "focus")
+	a.setWide(false)
+	wait(3)
 	// 纯色封面只能改变唱标，不能染到黑胶外圈。
 	saved := a.current().tex
 	centerX, _, scale := d.discSize(a)
@@ -123,7 +125,7 @@ func TestVisual(t *testing.T) {
 	if d.deck.shadows.ID != 0 {
 		t.Fatal("shadow buffer still allocated")
 	}
-	if d.w == 1920 && d.h == 1080 && (!rl.IsRenderTextureValid(d.deck.samples) || d.deck.samples.Texture.Width < 1920 || d.deck.samples.Texture.Height < 1080) {
+	if d.w == 1920 && d.h == 1080 && (!rl.IsRenderTextureValid(d.deck.samples) || d.deck.samples.Texture.Width != 2*int32(1.58*scale+3) || d.deck.samples.Texture.Height != 2*int32(1.14*scale+3)) {
 		t.Fatal("missing deck supersampling")
 	}
 	for _, light := range []int{1, 2, 0} {

@@ -5,7 +5,7 @@ import numpy as np
 import subprocess
 
 root = Path(__file__).resolve().parents[2]
-work = root/'.work/v242'
+work = root/'.work/v244'
 work.mkdir(exist_ok=True, parents=True)
 cv2.setNumThreads(2)
 # Equirectangular coordinates of the horizon, and width of the crop in turns.
@@ -26,6 +26,11 @@ for mode, (name, center, horizon, span) in enumerate(views):
     u = center+(x-920)*span/1920
     v = .5+np.arctan((y-horizon)/f)/np.pi
     photo = cv2.remap(pano, u*w, v*h, cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_WRAP)
+    # A lower horizon leaves room for the lyrics above the skyline.
+    horizon2 = (596,615,578)[mode]
+    v2 = .5+np.arctan((y-horizon2)/f)/np.pi
+    wide = cv2.remap(pano,u*w,v2*h,cv2.INTER_LANCZOS4,borderMode=cv2.BORDER_WRAP)
+    cv2.imwrite(str(root/f'src/assets/view{mode}.jpg'),wide,[cv2.IMWRITE_JPEG_QUALITY,93])
     del pano
     rgb = photo.astype('float32')/255
     if mode == 0:

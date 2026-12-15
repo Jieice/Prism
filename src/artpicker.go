@@ -50,7 +50,7 @@ func (a *player) openArtPicker() {
 	name := coverFile(t.path, info)
 	_, err = os.Lstat(name)
 	a.findArt = &artPicker{track: t, request: artRequest{t.artist, t.title, t.album, int(dur)}, file: name, saved: err == nil}
-	a.drag = ""
+	a.cancelDrag()
 }
 func (p *artPicker) search(next bool) {
 	if p.done != nil {

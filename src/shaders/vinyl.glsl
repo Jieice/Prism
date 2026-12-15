@@ -96,6 +96,10 @@ vec4 vinyl(vec2 p,float lod,mat2 dp){
  c+=env*(.072*band(facet,.105,.019)+.044*band(facet,.141,.012))*tracks;
  c+=silver*.043*band(cos(axis+.41),.166,.022)*smoothstep(.44,.85,r);
  c+=vec3(.116,.054,.019)*band(facet,.022,.12)*(.3+rings)*smoothstep(.41,.56,r);
+ if(lighting.z>.5 && solo.x<.5){
+  vec3 key=lighting.x<.5?vec3(.43,.68,1.):env;
+  c+=key*(.24*band(facet,-.12,.18)+.21*band(facet,-.14,.034)+.13*crossLight)*(.32+rings)*tracks;
+ }
  c*=1.-.63*cuts;
  c+=.135*hairline(r-.531,.0015,dr)+.13*hairline(r-.641,.0013,dr)
     +.125*hairline(r-.775,.0015,dr)+.11*hairline(r-.879,.0013,dr);

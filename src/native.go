@@ -240,7 +240,7 @@ func (a *player) miniMode() {
 	a.options = false
 	a.tuning = false
 	a.list = false
-	a.drag = ""
+	a.cancelDrag()
 	a.drawer = 0
 	a.console = 0
 	a.miniFade = 1

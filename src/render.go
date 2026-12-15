@@ -99,6 +99,9 @@ type label struct {
 	age int
 }
 type display struct {
+	wall                        wallPlayer
+	monitorShader               shader
+	wideView                    bool
 	deck                        turntable
 	environment, cabinet, guard rl.Texture2D
 	ambience                    int
@@ -121,7 +124,7 @@ func texture(im *rl.Image) rl.Texture2D {
 	return t
 }
 func newDisplay() *display {
-	d := &display{rack: build(rackGL), panel: build(panelGL), stage: build(stageGL), jewel: build(vinylGL + jewelGL), interior: build(roomGL), white: texture(rl.GenImageColor(2, 2, rl.White)), fonts: map[textKey]*label{}}
+	d := &display{monitorShader: build(monitorGL), rack: build(rackGL), panel: build(panelGL), stage: build(stageGL), jewel: build(vinylGL + jewelGL), interior: build(roomGL), white: texture(rl.GenImageColor(2, 2, rl.White)), fonts: map[textKey]*label{}}
 	im := rl.GenImageColor(256, 256, rl.Blank)
 	d.shadow = texture(im)
 	data := make([]C4, 256*256)
@@ -171,6 +174,7 @@ func (d *display) close() {
 		rl.UnloadTexture(ft.t)
 	}
 	d.releaseRoom()
+	rl.UnloadShader(d.monitorShader.Shader)
 	rl.UnloadShader(d.interior.Shader)
 	rl.UnloadTexture(d.shadow)
 	rl.UnloadTexture(d.white)

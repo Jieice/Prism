@@ -29,8 +29,14 @@ void main(){
     c*=.37+.63*smoothstep(.065,.19,y);
     if(lighting.w>.5){
         float grain=sin(920.*pt.y+3.*sin(11.*pt.x+pt.y*22.));
-        c+=.049*key*bell((pt.x+.23*pt.y-.39)*14.)*(.72+.28*grain)*high;
-        c*=1.+.08*grain*smoothstep(.43,.64,pt.y);
+        float bayLight=bell((pt.y-.29)*4.2)*smoothstep(.068,.185,pt.y);
+        vec3 pools=key*left+fill*right;
+        c*=.81+.53*pools*bayLight;
+        c+=(.154*pools+.047*light.rgb)*bayLight*(1.-.82*ly*smoothstep(.35,.55,x));
+        float runner=bell((pt.y-.674)*23.);
+        c+=runner*(key*left+fill*right+.33*light.rgb)*(.19+.034*grain);
+        c+=.095*key*bell((pt.x+.23*pt.y-.39)*16.)*(.82+.18*grain)*high;
+        c*=1.+.09*grain*smoothstep(.43,.64,pt.y)*(1.-smoothstep(.705,.78,pt.y));
     }
     finalColor=vec4(c,1.);
 }
