@@ -13,6 +13,8 @@ import (
 )
 
 type player struct {
+	identify                   *identification
+	pending                    chan string
 	nextSong                   *source
 	nextIndex                  int
 	attempted                  bool
@@ -541,7 +543,7 @@ func (a *player) update(dt float32) {
 			a.row = towards(a.row, row, 1-float32(math.Exp(-float64(dt)*10)))
 		}
 	}
-	fade := a.focus && a.playing && a.drag == "" && !a.list && !a.tuning && !a.options && time.Since(a.activity) > 3*time.Second
+	fade := a.focus && a.playing && a.drag == "" && !a.list && !a.tuning && !a.options && a.identify == nil && time.Since(a.activity) > 3*time.Second
 	if fade {
 		a.chrome = max(0, a.chrome-dt*2)
 	} else {

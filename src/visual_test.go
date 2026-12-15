@@ -78,6 +78,22 @@ func TestVisual(t *testing.T) {
 		t.Fatal("fade", a.chrome)
 	}
 	snap(t, "focus")
+	for _, light := range []int{1, 2, 0} {
+		a.light = light
+		wait(2)
+		if d.ambience != light || !rl.IsTextureValid(d.environment) || d.deck.mesh.VaoID == 0 || d.background.ID != 0 {
+			t.Fatal("listening room", light)
+		}
+	}
+	coverID := a.current().tex.ID
+	d.releaseRoom()
+	if d.environment.ID != 0 || d.deck.material.Maps != nil {
+		t.Fatal("listening room resources still active")
+	}
+	wait(2)
+	if d.deck.mesh.VaoID == 0 || d.environment.ID == 0 || a.current().tex.ID != coverID {
+		t.Fatal("room restore")
+	}
 	a.activity = time.Now()
 	wait(50)
 	snap(t, "active")
@@ -96,7 +112,7 @@ func TestVisual(t *testing.T) {
 	a.toggle()
 	frame(&input{x: d.w - 96*d.k, y: 39 * d.k, pressed: true})
 	wait(92)
-	if a.focus || d.w != 1320 || d.h != 828 {
+	if a.focus || d.w != 1320 || d.h != 828 || d.environment.ID != 0 {
 		t.Fatal("restore", d.w, d.h)
 	}
 	frame(&input{x: 1058, y: 750, pressed: true})

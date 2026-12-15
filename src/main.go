@@ -43,6 +43,12 @@ func (a *player) keys() bool {
 	// 按下和松开可能同时进入一帧，依次处理队列里的每次按下。
 	for key := rl.GetKeyPressed(); key != 0; key = rl.GetKeyPressed() {
 		event = true
+		if a.identify != nil {
+			if key == rl.KeyEscape {
+				a.identify = nil
+			}
+			continue
+		}
 		if a.searching && a.list {
 			switch key {
 			case rl.KeyEscape:
@@ -73,6 +79,16 @@ func (a *player) keys() bool {
 			a.miniMode()
 		}
 		switch key {
+		case rl.KeyH:
+			if a.focus {
+				a.setScene((a.light + 1) % len(scenes))
+				a.notice(scenes[a.light])
+			}
+		case rl.KeyR:
+			if !ctrl && !a.options && !a.tuning && !a.list {
+				pos, _ := a.position()
+				a.askRecognition(pos)
+			}
 		case rl.KeyP:
 			a.miniMode()
 		case rl.KeyD:
@@ -251,6 +267,7 @@ func main() {
 		previous = p
 		a.update(dt)
 		a.syncWindows()
+		event = a.pollRecognition() || event
 		if asleep {
 			// 歌曲结束由音频回调唤醒。最小化后只需偶尔检查新增文件。
 			delay := 250

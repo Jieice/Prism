@@ -6,6 +6,9 @@ import (
 	"time"
 )
 
+var scenes = [...]string{"外滩夜雨", "山野晴昼", "湖畔落日"}
+
+func (a *player) setScene(n int) { a.light = n; a.artRevision++ }
 func (a *player) find() {
 	if !a.list {
 		a.openList()
@@ -59,16 +62,15 @@ func (d *display) preferences(a *player, i *input) {
 			return
 		}
 	}
-	for j, s := range []string{"室内光线", "歌词显示", "定时暂停", "记住上次播放"} {
+	for j, s := range []string{"窗景与光线", "歌词显示", "定时暂停", "记住上次播放"} {
 		yy := y + (158+59*float32(j))*k
 		d.text(s, x+33*k, yy, 15*k, 0, 0, 500, 0, white)
 		line(x+32*k, yy+29*k, x+w-32*k, yy+29*k, 1, alpha(white, .08))
 	}
-	for j, s := range []string{"夜灯", "自然光", "落日"} {
+	for j, s := range scenes {
 		u := 212 + 118*float32(j)
 		if btn(u, 158, 106, s, j == a.light) {
-			a.light = j
-			a.artRevision++
+			a.setScene(j)
 		}
 		if btn(u, 217, 106, languages[j], j == a.language) {
 			a.language = j
@@ -122,20 +124,11 @@ func (d *display) miniView(a *player, i *input, dt float32) {
 	cx := d.w * .5
 	cy := float32(126)
 	size := float32(222)
-	pos, dur := a.position()
-	t := a.current()
-	if t != nil {
-		sh := d.jewel
-		sh.params("lighting", float32(a.light), a.elapsed, 0, 0)
-		sh.params("solo", 1, float32(pos/max(.01, dur)), a.lift, 1)
-		sh.params("pose", -.10, .67, -.054, 0)
-		sh.params("state", a.rotation, 1, 1, flag(t.tex.ID > 0))
-		sh.params("tint", t.tint[0], t.tint[1], t.tint[2], 1/size)
-		sh.params("region", -.84, -.79, 1.87, 1.69)
+	d.dropRack()
+	d.dropInterior()
+	if a.current() != nil {
 		d.glow(cx, cy+84, 424, 106, alpha(rl.Black, .69))
-		rl.BeginShaderMode(sh.Shader)
-		draw(d.textureFor(t), cx-18-.84*size, cy-.79*size, 1.87*size, 1.69*size, white)
-		rl.EndShaderMode()
+		d.drawDeck(a, cx-18, cy, size, .67, -.10, -.054, 1, a.lift, 1)
 	}
 	a.miniFade = towards(a.miniFade, flag(rl.IsCursorOnScreen() || i.y >= 258 && i.y < 320 && i.x > 0 && i.x < d.w), dt*12)
 	visibility = a.miniFade

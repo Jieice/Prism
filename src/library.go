@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -96,6 +97,64 @@ func cleaned(s string) string {
 	}
 	return s
 }
+
+const coverLimit = 900
+
+// 按裁成正方形后的有效边长选图，同尺寸保留内嵌封面，专辑通用图只作兜底。
+func bestCover(path string, embedded []byte) image.Image {
+	base := strings.TrimSuffix(path, filepath.Ext(path))
+	type candidate struct {
+		data []byte
+		side int
+	}
+	var options []candidate
+	add := func(data []byte) {
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+		if err == nil && cfg.Width > 0 && cfg.Height > 0 && int64(cfg.Width)*int64(cfg.Height) <= 24000000 {
+			options = append(options, candidate{data, min(cfg.Width, cfg.Height, coverLimit)})
+		}
+	}
+	read := func(name string) {
+		fi, err := os.Stat(name)
+		if err == nil && fi.Mode().IsRegular() && fi.Size() < 16<<20 {
+			if data, err := os.ReadFile(name); err == nil {
+				add(data)
+			}
+		}
+	}
+	decode := func() image.Image {
+		slices.SortStableFunc(options, func(a, b candidate) int { return b.side - a.side })
+		for _, opt := range options {
+			if im, _, err := image.Decode(bytes.NewReader(opt.data)); err == nil {
+				return im
+			}
+		}
+		return nil
+	}
+	if len(embedded) > 0 {
+		add(embedded)
+	}
+	if len(options) > 0 && options[0].side == coverLimit {
+		if im := decode(); im != nil {
+			return im
+		}
+		options = nil
+	}
+	read(base + ".jpg")
+	read(base + ".png")
+	if im := decode(); im != nil {
+		return im
+	}
+	for _, name := range []string{"cover.jpg", "folder.jpg"} {
+		options = nil
+		read(filepath.Join(filepath.Dir(path), name))
+		if im := decode(); im != nil {
+			return im
+		}
+	}
+	return nil
+}
+
 func cover(t *track) (r artResult) {
 	r.t = t
 	r.tint = [3]float32{.35, .3, .65}
@@ -120,27 +179,15 @@ func cover(t *track) (r artResult) {
 			img = pic.Data
 		}
 	}
-	if len(img) == 0 {
-		base := strings.TrimSuffix(t.path, filepath.Ext(t.path))
-		for _, p := range []string{base + ".jpg", base + ".png", filepath.Join(filepath.Dir(t.path), "cover.jpg"), filepath.Join(filepath.Dir(t.path), "folder.jpg")} {
-			if fi, e := os.Stat(p); e == nil && fi.Size() < 16<<20 {
-				img, _ = os.ReadFile(p)
-				break
-			}
-		}
-	}
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(img))
-	if err != nil || cfg.Width < 1 || cfg.Height < 1 || int64(cfg.Width)*int64(cfg.Height) > 24000000 {
+	src := bestCover(t.path, img)
+	if src == nil {
 		return
 	}
-	src, _, err := image.Decode(bytes.NewReader(img))
-	if err != nil {
-		return
-	}
-	size := min(cfg.Width, cfg.Height)
-	n := min(size, 900)
+	bounds := src.Bounds()
+	size := min(bounds.Dx(), bounds.Dy())
+	n := min(size, coverLimit)
 	dst := image.NewRGBA(image.Rect(0, 0, n, n))
-	off := src.Bounds().Min.Add(image.Pt((cfg.Width-size)/2, (cfg.Height-size)/2))
+	off := bounds.Min.Add(image.Pt((bounds.Dx()-size)/2, (bounds.Dy()-size)/2))
 	full := dst
 	if size != n {
 		buf, release := coverBuffer(size * size * 4)

@@ -138,3 +138,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Prism listening room, derived from Poly Haven CC0 panoramas
+Shanghai Bund by Greg Zaal, https://polyhaven.com/a/shanghai_bund
+Alps Field by Andreas Mischok, https://polyhaven.com/a/alps_field
+Qwantani Sunset by Greg Zaal and Jarod Guest, https://polyhaven.com/a/qwantani_sunset
+https://polyhaven.com/license

@@ -8,7 +8,7 @@ import (
 )
 
 type input struct {
-	volumeTip                              bool
+	volumeTip, right                       bool
 	x, y, wheel                            float32
 	pressed, down, released, hand, blocked bool
 	tip                                    string
@@ -17,7 +17,7 @@ type input struct {
 
 func poll() *input {
 	p := rl.GetMousePosition()
-	return &input{x: p.X, y: p.Y, wheel: rl.GetMouseWheelMove(), pressed: rl.IsMouseButtonPressed(rl.MouseButtonLeft), down: rl.IsMouseButtonDown(rl.MouseButtonLeft), released: rl.IsMouseButtonReleased(rl.MouseButtonLeft)}
+	return &input{right: rl.IsMouseButtonPressed(rl.MouseButtonRight), x: p.X, y: p.Y, wheel: rl.GetMouseWheelMove(), pressed: rl.IsMouseButtonPressed(rl.MouseButtonLeft), down: rl.IsMouseButtonDown(rl.MouseButtonLeft), released: rl.IsMouseButtonReleased(rl.MouseButtonLeft)}
 }
 func (i *input) over(x, y, w, h float32) bool {
 	return !i.blocked && abs(i.x-x) < w/2 && abs(i.y-y) < h/2
@@ -312,7 +312,11 @@ func (d *display) wave(a *player, i *input) {
 	box(x-1.25*k, y-22*k, 2.5*k, 44*k, 1.25*k, white)
 	if over {
 		sec := dur * float64(clamp((i.x-left)/cw, 0, 1))
-		i.tip = clock(sec)
+		i.tip = clock(sec) + "    右键识曲"
+		if i.right && a.drag == "" {
+			a.askRecognition(sec)
+			i.tip = ""
+		}
 		i.tx = i.x
 		i.ty = y - 36*k
 		line(i.x, y-18*k, i.x, y+18*k, 1, alpha(white, .6))
@@ -558,7 +562,12 @@ func (d *display) render(a *player, i *input, dt float32) {
 			rl.ShowCursor()
 		}
 	}
-	i.blocked = a.options || quiet || a.list || a.tuning || a.drawer > .01
+	modal := a.identify != nil
+	original := i
+	if modal {
+		i = &input{x: i.x, y: i.y}
+	}
+	i.blocked = modal || a.options || quiet || a.list || a.tuning || a.drawer > .01
 	d.scene(a, js)
 	if a.focus {
 		visibility = ease(.23, .69, a.journey)
@@ -591,7 +600,12 @@ func (d *display) render(a *player, i *input, dt float32) {
 		i.blocked = false
 		d.preferences(a, i)
 	}
-	if time.Now().Before(a.until) && !i.volumeTip {
+	if a.identify != nil {
+		i = original
+		i.blocked = false
+		d.recognitionPanel(a, i)
+	}
+	if time.Now().Before(a.until) && !i.volumeTip && a.identify == nil {
 		i.tip = a.message
 		i.tx = d.w / 2
 		i.ty = 95 * d.k

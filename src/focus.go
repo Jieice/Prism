@@ -65,7 +65,6 @@ func (d *display) discSize(a *player) (float32, float32, float32) {
 }
 func (d *display) platter(a *player, tex rl.Texture2D) {
 	cx, cy, size := d.discSize(a)
-	pos, dur := a.position()
 	t := a.current()
 	jn := a.journey
 	lift := ease(.225, .755, jn)
@@ -76,24 +75,14 @@ func (d *display) platter(a *player, tex rl.Texture2D) {
 		d.glow(cx+.05*size, cy+size*.48, size*2.28, size*.57, alpha(rl.Black, .94*appear))
 		d.glow(cx+.02*size, cy+.32*size, size*2.52, size*1.7, alpha(rl.Black, .64*appear))
 		d.glow(cx, cy+size*.5, size*1.48, size*.19, alpha(accent, .1*appear))
-	}
-	sh := d.jewel
-	sh.params("lighting", float32(a.light), a.elapsed, 0, 0)
-	paint := func(kind, x, y, s, pitch, angle, roll, opacity float32) {
-		sh.params("solo", kind, float32(pos/max(.01, dur)), max(a.lift, 1-settle), ease(.91, 1, settle))
-		sh.params("pose", angle, pitch, roll, 0)
-		sh.params("state", a.rotation, 1, opacity, flag(t.tex.ID > 0))
-		sh.params("tint", t.tint[0], t.tint[1], t.tint[2], 1/s)
-		sh.params("region", -.84, -.79, 1.87, 1.69)
-		rl.BeginShaderMode(sh.Shader)
-		draw(tex, x-.84*s, y-.79*s, 1.87*s, 1.69*s, white)
-		rl.EndShaderMode()
+		d.glow(cx-.52*size, cy+.60*size, size*.46, size*.082, alpha(rl.Black, .87*appear))
+		d.glow(cx+.72*size, cy+.495*size, size*.46, size*.082, alpha(rl.Black, .87*appear))
 	}
 	pitch := .855 + .042*a.tilt
 	yaw := -.125 + .045*a.pan
 	roll := -.082 + .021*a.pan
 	if appear > 0 {
-		paint(1, cx, cy, size, pitch, yaw, roll, appear)
+		d.drawDeck(a, cx, cy, size, pitch, yaw, roll, appear, max(a.lift, 1-settle), ease(.91, 1, settle))
 	}
 	if settle < 1 {
 		fly := 1 - ease(.29, .72, a.reveal)
@@ -101,7 +90,16 @@ func (d *display) platter(a *player, tex rl.Texture2D) {
 		x := mix(d.w*mix(.5, .255, a.lyricsMode)+start*.383, cx, lift) + size*(.145*arch(lift)-.16*fly)
 		y := mix(d.h*mix(.391, .367, a.lyricsMode), cy, lift) - size*(.227*arch(lift)+.23*(1-settle)*lift+.13*fly)
 		scale := mix(start, size, lift) * (1 + .092*arch(lift) + .04*fly)
-		paint(2, x, y, scale, mix(-.044, pitch, lift), mix(.063, yaw, lift), mix(.021, roll, lift), 1-ease(.91, 1, settle))
+		sh := d.jewel
+		sh.params("lighting", float32(a.light), a.elapsed, 0, 0)
+		sh.params("solo", 2, 0, 0, 0)
+		sh.params("pose", mix(.063, yaw, lift), mix(-.044, pitch, lift), mix(.021, roll, lift), 0)
+		sh.params("state", a.rotation, 1, 1-ease(.91, 1, settle), flag(t.tex.ID > 0))
+		sh.params("tint", t.tint[0], t.tint[1], t.tint[2], 1/scale)
+		sh.params("region", -.84, -.79, 1.87, 1.69)
+		rl.BeginShaderMode(sh.Shader)
+		draw(tex, x-.84*scale, y-.79*scale, 1.87*scale, 1.69*scale, white)
+		rl.EndShaderMode()
 	}
 }
 func (d *display) focusView(a *player, i *input) {
@@ -143,6 +141,10 @@ func (d *display) focusView(a *player, i *input) {
 func (d *display) cinemaHeader(a *player, i *input) {
 	k := d.k
 	d.brand(44*k, 39*k, k)
+	if i.button("more", "聆听设置  Ctrl+,", 172*k, 39*k, k, white) {
+		a.options = true
+		i.pressed = false
+	}
 	x, y := d.w-96*k, 39*k
 	hit := i.hit(x, y, 140*k, 42*k)
 	box(x-69*k, y-18*k, 138*k, 36*k, 20*k, alpha(white, .045+.09*flag(hit)))

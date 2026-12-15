@@ -10,6 +10,9 @@ import (
 //go:embed shaders/stage.fs
 var stageGL string
 
+//go:embed shaders/vinyl.glsl
+var vinylGL string
+
 //go:embed shaders/jewel.fs
 var jewelGL string
 
@@ -69,7 +72,10 @@ type shader struct {
 }
 
 func build(code string) shader {
-	s := rl.LoadShaderFromMemory("", code)
+	return program("", code)
+}
+func program(vertex, code string) shader {
+	s := rl.LoadShaderFromMemory(vertex, code)
 	if s.ID == rl.GetShaderIdDefault() || s.ID == 0 {
 		panic("GLSL shader failed to compile")
 	}
@@ -93,6 +99,10 @@ type label struct {
 	age int
 }
 type display struct {
+	deck                      turntable
+	environment               rl.Texture2D
+	ambience                  int
+	interior                  shader
 	background                rl.RenderTexture2D
 	cached                    rackKey
 	cacheValid                bool
@@ -111,7 +121,7 @@ func texture(im *rl.Image) rl.Texture2D {
 	return t
 }
 func newDisplay() *display {
-	d := &display{rack: build(rackGL), panel: build(panelGL), stage: build(stageGL), jewel: build(jewelGL), white: texture(rl.GenImageColor(2, 2, rl.White)), fonts: map[textKey]*label{}}
+	d := &display{rack: build(rackGL), panel: build(panelGL), stage: build(stageGL), jewel: build(vinylGL + jewelGL), interior: build(roomGL), white: texture(rl.GenImageColor(2, 2, rl.White)), fonts: map[textKey]*label{}}
 	im := rl.GenImageColor(256, 256, rl.Blank)
 	d.shadow = texture(im)
 	data := make([]C4, 256*256)
@@ -137,6 +147,11 @@ func (d *display) begin() {
 	}
 }
 func (d *display) releaseRoom() {
+	d.dropInterior()
+	d.deck.release()
+	d.dropRack()
+}
+func (d *display) dropRack() {
 	if d.background.ID != 0 {
 		rl.UnloadRenderTexture(d.background)
 		d.background = rl.RenderTexture2D{}
@@ -147,9 +162,8 @@ func (d *display) close() {
 	for _, ft := range d.fonts {
 		rl.UnloadTexture(ft.t)
 	}
-	if d.background.ID != 0 {
-		rl.UnloadRenderTexture(d.background)
-	}
+	d.releaseRoom()
+	rl.UnloadShader(d.interior.Shader)
 	rl.UnloadTexture(d.shadow)
 	rl.UnloadTexture(d.white)
 	rl.UnloadShader(d.stage.Shader)

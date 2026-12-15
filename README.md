@@ -4,7 +4,7 @@ Prism 是一款 Windows 本地音乐播放器。你可以在胡桃木唱片架�
 
 **[下载 Windows 版 Prism.exe](https://github.com/Jieice/Prism/releases/latest/download/Prism.exe)**　·　[版本说明与 SHA256](https://github.com/Jieice/Prism/releases/latest)　·　[快捷键](#快捷键)　·　[从源码重新构建](#从源码重新构建)
 
-Windows x64，需 OpenGL 3.3。单文件不到 6 MiB，免安装，可离线使用。支持 FLAC、MP3、WAV 和 OGG Vorbis 的单声道与双声道文件。
+Windows x64，需 OpenGL 3.3。单文件免安装，本地播放可离线使用。支持 FLAC、MP3、WAV 和 OGG Vorbis 的单声道与双声道文件。
 
 ![在唱片架上切换封套，上提黑胶进入全屏唱机](docs/preview.webp)
 
@@ -37,7 +37,7 @@ Windows x64，需 OpenGL 3.3。单文件不到 6 MiB，免安装，可离线使�
 
 **怎样添加封面和歌词**
 
-Prism 优先读取内嵌封面。外置封面和歌词放在歌曲旁边，文件名与歌曲相同。例如下面三个文件可以一起使用。
+开发版会比较内嵌封面和同名 JPG 或 PNG，优先采用裁成正方形后像素较多的图片。边长按最多 900 像素计算，相同时保留内嵌封面。v2.3.1 优先使用内嵌封面。外置封面和歌词放在歌曲旁边，文件名与歌曲相同。例如下面三个文件可以一起使用。
 
 ```text
 落日来信.flac
@@ -70,6 +70,8 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\Prism.exe
 
 ## 沉浸模式
 
+按 `H` 在外滩夜雨、山野晴昼和湖畔落日之间切换，也可以从左上角的更多按钮或 `Ctrl + ,` 进入聆听设置。窗外使用实拍全景，播放时雨丝、灯光或浮尘随时间变化。暂停后动效停下。迷你窗口复用实体唱机，保留透明背景。
+
 按住中央封套往上提再松开，唱片就会离开纸套落到唱机上。也可以点击沉浸，或按 `F` 或 `F11` 进入全屏。唱臂随进度向内移动。点击唱片可以暂停或继续，点击歌词可以跳转。播放时静置 3 秒，控制区和指针会渐隐，移动鼠标即可恢复。按 `Esc` 关闭当前面板，再按一次可退出全屏。
 
 ## 调音和输出
@@ -89,6 +91,12 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\Prism.exe
 按 `T` 收进系统托盘，左键图标恢复窗口，右键可切歌、暂停或退出。窗口关闭键仍会退出。支持 Windows 系统媒体控制和能发送系统媒体指令的耳机。
 
 最小化、收进托盘或检测到窗口被完全遮住时，Prism 暂停绘制和动画，释放背景和非当前曲目的封面，暂停搜索索引。默认设置下，后台切歌会跳过封面、歌词和波形处理，恢复窗口后按当前进度显示，搜索也会接着上次的位置继续。开启桌面歌词后，歌词仍会同步更新。开启响度均衡后，只有缺少曲目响度标签和测量结果时才需要后台分析，恢复窗口时沿用这次分析。窗口部分可见时，播放器会降低帧率。
+
+## 听歌识曲
+
+右键点击波形上的某个位置，或按 `R` 选择当前播放位置。确认框会显示时间范围。点击发送并识别后，Prism 将最多 12 秒的单声道 WAV 片段通过 HTTPS 发给 AudD，显示匹配的歌名和歌手。靠近结尾时会往前取样。关闭结果窗口不会撤回已经发出的请求。识曲不修改曲库，不使用麦克风，也不自动上传音乐。
+
+默认使用 AudD 提供的公开测试额度，可能出现限额。可自行设置环境变量 `AUDD_API_TOKEN` 并重启播放器，个人额度按服务商账号计算。详见 [AudD 文档](https://docs.audd.io/)。结果取决于服务的曲库，拼接或变速的录音可能匹配到其他版本。
 
 ## 快捷键
 
@@ -111,7 +119,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\Prism.exe
 
 Prism 读取 FLAC、MP3 常见标签，支持 24 位 FLAC，界面会显示文件位深和采样率。波形根据原始音频样本在后台生成。
 
-图标、着色器与音频解码器已编入 EXE，字体使用 Windows 自带字体。播放音乐无需另装 Go、FFmpeg 或第三方 DLL。
+图标、房间背景、唱机网格、着色器与音频解码器已编入 EXE，字体使用 Windows 自带字体。播放音乐无需另装 Go、FFmpeg 或第三方 DLL。
 
 ## 项目结构
 
@@ -119,6 +127,8 @@ Prism 读取 FLAC、MP3 常见标签，支持 24 位 FLAC，界面会显示文�
 | --- | --- |
 | `src/` | Go 播放器、原生窗口、音频处理与测试 |
 | `src/shaders/` | 木架、黑胶、转盘和调音台的着色器 |
+| `src/assets/` | 内嵌的唱机网格和三种光线下的房间背景 |
+| `tools/room/` | Blender 建模和资源生成脚本，常规编译无需运行 |
 | `tools/` | Windows 资源、图标、单文件验证脚本与许可声明 |
 | `docs/` | 演示动图与截图 |
 
@@ -130,7 +140,7 @@ Prism 读取 FLAC、MP3 常见标签，支持 24 位 FLAC，界面会显示文�
 ./build.ps1 -Test
 ```
 
-首次编译需要网络下载 Go 开源依赖。正常的 EXE 运行不需要网络。默认交付物为 `Prism.exe`。项目的测试音乐和验证截图保存在 `.work`。测试会静音打开系统音乐目录内支持的歌曲。如已安装 FFmpeg，还会生成四种格式的短测试音。设置 `$env:PRISM_TEST_SCENE='1'` 可运行隐藏窗口的交互测试，该测试使用至少三首带封面的本地歌曲和前述测试音。
+首次编译需要网络下载 Go 开源依赖。本地播放不需要网络，主动识曲时需要连接 AudD。默认交付物为 `Prism.exe`。项目的测试音乐和验证截图保存在 `.work`。测试会静音打开系统音乐目录内支持的歌曲。如已安装 FFmpeg，还会生成四种格式的短测试音。设置 `$env:PRISM_TEST_SCENE='1'` 可运行隐藏窗口的交互测试，该测试使用至少三首带封面的本地歌曲和前述测试音。
 
 设置环境变量 `PRISM_TEST_OUTPUTS=1` 可以静音检查本机各个共享输出设备。设置 `PRISM_TEST_LOUDNESS=1` 可用 FFmpeg 对照系统音乐目录内 FLAC 的响度。
 
@@ -143,5 +153,7 @@ go test -count=1 -run '^TestDemo$' ./src
 ```
 
 ## 第三方组件
+
+窗景选用 Poly Haven 的 CC0 全景图 Shanghai Bund、Alps Field 和 Qwantani Sunset。作者和来源见 `tools/NOTICE.txt`。如需重新生成房间，在项目根目录以 Blender 后台运行 `tools/room/interior.py`，再用安装 NumPy 和 OpenCV 的 Python 运行 `tools/room/sky.py`。
 
 本播放器依赖的 dhowden/tag、raylib、GLFW、Go、miniaudio、dr_flac、dr_mp3、dr_wav、stb_image_resize2 和 stb_vorbis 的许可声明见 `tools/NOTICE.txt` 及依赖源码。

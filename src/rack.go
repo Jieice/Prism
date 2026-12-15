@@ -149,12 +149,12 @@ func (d *display) layout(a *player) []jewel {
 			lift = 1
 			brightness = 1
 			tr := ease(0, .54, jn)
-			x = mix(x, w*.17, tr)
-			y = mix(y, h*(.282+.041*a.still()), tr) - .043*h*arch(tr)
+			x = mix(x, w*.123, tr)
+			y = mix(y, h*(.307+.042*a.still()), tr) - .043*h*arch(tr)
 			angle = mix(angle, -.29, tr)
 			roll = mix(roll, -.055, tr)
 			pitch = mix(pitch, -.11, tr)
-			size = mix(size, min(w*.211, h*.351), tr)
+			size = mix(size, min(w*.184, h*.305), tr)
 			ext = 0
 		}
 		if id == at && a.flip > 0 {
@@ -311,7 +311,15 @@ func (d *display) room(a *player, js []jewel) {
 func (d *display) scene(a *player, js []jewel) {
 	w, h, k := d.w, d.h, d.k
 	tex := d.textureFor(a.current())
-	d.room(a, js)
+	if a.towardDeck < 1 || a.current() == nil {
+		d.room(a, js)
+	}
+	if a.towardDeck > 0 && a.current() != nil {
+		d.dropRack()
+		d.drawInterior(a)
+	} else {
+		d.dropInterior()
+	}
 	if a.current() == nil {
 		d.brand(w/2-51*k, h*.34, k)
 		d.label("拖入音乐文件或文件夹", w/2, h*.45, 20*k, white)
