@@ -60,8 +60,8 @@ vec3 label(vec2 p,float r,float b,float lod,float dr,mat2 dp){
  // 沿透视压缩最强的方向分两次取样，保留另一方向的印刷细节。
  vec2 major=dot(dp[0],dp[0])>dot(dp[1],dp[1])?dp[0]:dp[1];
  vec2 offset=rot(state.x)*major*(.25/.316);
- vec3 ink=.5*(art(q+.5-offset,lod)+art(q+.5+offset,lod));
- vec3 c=mix(ink,paper,.115);
+ vec3 ink=.5*(coverArt(q+.5-offset,lod,.38)+coverArt(q+.5+offset,lod,.38));
+ vec3 c=mix(ink,paper,.06);
  vec3 border=paper*(.94+.06*cos(b*2.));
  float type=.5+.5*cos(92.*b)*detail(92.*dr/.29);
  border*=1.-.42*type*hairline(r-.291,.009,dr)*smoothstep(.23,.38,abs(sin(b*3.)));
@@ -104,7 +104,7 @@ vec4 vinyl(vec2 p,float lod,mat2 dp){
   runout+=.034*pow(.5+.5*cos(108.*r-b),6.)*detail(216.*dr)+.105*hairline(r-.345,.002,dr);
   if(r<.326+dr){
    float texel=float(textureSize(texture0,0).x)*max(min(length(dp[0]),length(dp[1])),.5*max(length(dp[0]),length(dp[1])))/.316;
-   runout=mix(runout,label(p,r,b,max(lod,log2(texel)-.30),dr,dp),inside(r-.326,dr));
+   runout=mix(runout,label(p,r,b,max(lod,log2(texel)-.47),dr,dp),inside(r-.326,dr));
   }
   c=mix(c,runout,inside(r-.438,dr));
  }

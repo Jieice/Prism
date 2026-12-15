@@ -26,8 +26,8 @@ func (a *player) flipSleeve() {
 	a.flipped = !a.flipped
 }
 func (d *display) preferences(a *player, i *input) {
-	k := min(d.k, d.h/565)
-	w, h := 540*k, 492*k
+	k := min(d.k, d.h/600)
+	w, h := 540*k, 551*k
 	x, y := (d.w-w)/2, (d.h-h)/2
 	box(0, 0, d.w, d.h, 0, alpha(rl.Black, .6))
 	d.glow(d.w/2, d.h/2, w*2, h*2, alpha(rl.Black, .8))
@@ -62,7 +62,7 @@ func (d *display) preferences(a *player, i *input) {
 			return
 		}
 	}
-	for j, s := range []string{"窗景与光线", "歌词显示", "定时暂停", "记住上次播放"} {
+	for j, s := range []string{"窗景与光线", "歌词显示", "定时暂停", "记住上次播放", "画质与反馈"} {
 		yy := y + (158+59*float32(j))*k
 		d.text(s, x+33*k, yy, 15*k, 0, 0, 500, 0, white)
 		line(x+32*k, yy+29*k, x+w-32*k, yy+29*k, 1, alpha(white, .08))
@@ -88,7 +88,25 @@ func (d *display) preferences(a *player, i *input) {
 	if !a.deadline.IsZero() {
 		d.text(clock(max(0, time.Until(a.deadline).Seconds())), x+32*k, y+295*k, 12*k, 0, 0, 400, 2, accent)
 	}
-	d.text("音量、调音、进度和收藏保存在 Prism.json", x+33*k, y+385*k, 13*k, 0, w-60*k, 400, 0, sub)
+	if btn(206, 394, 92, "轻量", !a.advanced) {
+		a.advanced = false
+		a.artRevision++
+	}
+	if btn(308, 394, 92, "高级", a.advanced) {
+		a.advanced = true
+		a.artRevision++
+	}
+	sound := "换片音  开"
+	if a.quietRack {
+		sound = "换片音  关"
+	}
+	if btn(438, 394, 134, sound, !a.quietRack) {
+		a.quietRack = !a.quietRack
+		if a.quietRack {
+			a.stopChime()
+		}
+	}
+	d.text("开启记忆后，画质、换片音和播放进度保存在 Prism.json", x+33*k, y+444*k, 13*k, 0, w-60*k, 400, 0, sub)
 	s := "开启记忆"
 	if a.remember {
 		s = "关闭并清空"
@@ -100,13 +118,13 @@ func (d *display) preferences(a *player, i *input) {
 			a.notice("无法保存，请检查程序目录及 Prism.json")
 		}
 	}
-	if btn(105, 442, 144, "翻转封套  B", a.flipped) {
+	if btn(105, 501, 144, "翻转封套  B", a.flipped) {
 		a.flipSleeve()
 	}
-	if btn(267, 442, 151, "搜索  Ctrl+F", false) {
+	if btn(267, 501, 151, "搜索  Ctrl+F", false) {
 		a.find()
 	}
-	if btn(431, 442, 145, "调音台  E", a.tuning) {
+	if btn(431, 501, 145, "调音台  E", a.tuning) {
 		a.openEQ()
 	}
 }

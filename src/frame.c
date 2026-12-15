@@ -194,7 +194,7 @@ static LRESULT CALLBACK handle(HWND h,UINT m,WPARAM w,LPARAM l){
 
         float scale=min(1.38f,max(.83f,min(r.right/1220.f,r.bottom/795.f)));
         int pad=(int)(166*scale);
-        if(p.x>195*scale && p.y<62*scale && p.x<r.right-282*scale && (p.x<r.right/2-pad || p.x>r.right/2+pad))return HTCAPTION;
+        if(p.x>294*scale && p.y<62*scale && p.x<r.right-351*scale && (p.x<r.right/2-pad || p.x>r.right/2+pad))return HTCAPTION;
         return HTCLIENT;
     }
     if(m==WM_GETMINMAXINFO){

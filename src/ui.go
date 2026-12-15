@@ -77,6 +77,7 @@ func (d *display) header(a *player, i *input) {
 		icon([]string{"disc", "lyrics", "focus"}[j], cx-22*k, y, .88*k, col)
 		d.label(s, cx+11*k, y, 14*k, col)
 	}
+	d.coverActions(a, i, y)
 	x = w - 197*k
 	hit := i.hit(x, y, 108*k, 40*k)
 	box(x-53*k, y-17*k, 106*k, 34*k, 18*k, alpha(white, .045+.09*flag(hit)))
@@ -146,16 +147,14 @@ func (d *display) shelf(a *player, i *input, js []jewel, dt float32) {
 				break
 			}
 		}
-		if i.wheel != 0 && time.Since(a.lastWheel) > 155*time.Millisecond {
-			dir := 1
-			if i.wheel > 0 {
-				dir = -1
+		if i.wheel != 0 && a.drag == "" && len(a.tracks) > 1 {
+			if dir := a.wheelStep(i.wheel, time.Now()); dir != 0 {
+				a.step(dir, false)
+				a.drift = 1.8
 			}
-			a.step(dir, false)
-			a.lastWheel = time.Now()
 		}
 		if i.pressed && len(js) > 0 {
-			a.velocity = 0
+			a.velocity, a.returnSpeed = 0, 0
 			a.drag = "deck"
 			a.dragX = i.x
 			a.dragY = i.y
@@ -174,8 +173,8 @@ func (d *display) shelf(a *player, i *input, js []jewel, dt float32) {
 				a.liftByHand = clamp((a.dragY-i.y)/(h*.18), 0, 1)
 			}
 			if len(a.tracks) > 1 && abs(delta) > max(4*k, abs(a.dragY-i.y)) {
-				next := clamp(delta/min(h*.32, 260*k), -1, 1)
-				a.velocity = mix(a.velocity, (next-a.offset)/max(.001, dt), .38)
+				next := dragTravel(delta / min(h*.32, 260*k))
+				a.velocity = mix(a.velocity, (next-a.offset)/max(.001, dt), 1-float32(math.Exp(-29*float64(dt))))
 				a.offset = next
 			} else {
 				a.offset = 0
@@ -201,7 +200,7 @@ func (d *display) shelf(a *player, i *input, js []jewel, dt float32) {
 						step += len(a.tracks)
 					}
 				}
-				a.selectTrack(a.dragIndex, step, a.playing)
+				a.manualTrack(a.dragIndex, step, a.playing)
 			}
 		}
 	}
@@ -276,7 +275,7 @@ func (d *display) wave(a *player, i *input) {
 	y := h * .822
 	if a.focus {
 		cw = min(w*.554, k*750)
-		y = h * .792
+		y = h * .846
 	}
 	left := w*.5 - cw*.5
 	right := left + cw
@@ -312,7 +311,7 @@ func (d *display) wave(a *player, i *input) {
 	box(x-1.25*k, y-22*k, 2.5*k, 44*k, 1.25*k, white)
 	if over {
 		sec := dur * float64(clamp((i.x-left)/cw, 0, 1))
-		i.tip = clock(sec) + "    右键识曲"
+		i.tip = clock(sec) + "    右键识别本曲片段"
 		if i.right && a.drag == "" {
 			a.askRecognition(sec)
 			i.tip = ""
@@ -325,6 +324,9 @@ func (d *display) wave(a *player, i *input) {
 func (d *display) controls(a *player, i *input) {
 	w, h, k := d.w, d.h, d.k
 	cx, y := w/2, h*.906
+	if a.focus {
+		y = h * .93
+	}
 	id := "play"
 	if a.playing {
 		id = "pause"
@@ -373,7 +375,7 @@ func (d *display) controls(a *player, i *input) {
 		x := w * .041
 		y := h * .943
 		if a.focus {
-			y = h * .906
+			y = h * .93
 		}
 		box(x, y-11*k, 49*k, 22*k, 5*k, alpha(accent, .11))
 		rim(x, y-11*k, 49*k, 22*k, 5*k, alpha(accent, .31))
@@ -562,7 +564,7 @@ func (d *display) render(a *player, i *input, dt float32) {
 			rl.ShowCursor()
 		}
 	}
-	modal := a.identify != nil
+	modal := a.identify != nil || a.findArt != nil
 	original := i
 	if modal {
 		i = &input{x: i.x, y: i.y}
@@ -600,12 +602,17 @@ func (d *display) render(a *player, i *input, dt float32) {
 		i.blocked = false
 		d.preferences(a, i)
 	}
+	if a.findArt != nil {
+		i = original
+		i.blocked = false
+		d.coverPanel(a, i)
+	}
 	if a.identify != nil {
 		i = original
 		i.blocked = false
 		d.recognitionPanel(a, i)
 	}
-	if time.Now().Before(a.until) && !i.volumeTip && a.identify == nil {
+	if time.Now().Before(a.until) && !i.volumeTip && a.identify == nil && a.findArt == nil {
 		i.tip = a.message
 		i.tx = d.w / 2
 		i.ty = 95 * d.k

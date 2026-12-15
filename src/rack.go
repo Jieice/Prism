@@ -6,6 +6,7 @@ import (
 	rl "github.com/gen2brain/raylib-go/raylib"
 	"math"
 	"sort"
+	"time"
 )
 
 //go:embed shaders/rack.fs
@@ -20,6 +21,43 @@ func arch(t float32) float32       { return float32(math.Sin(math.Pi * float64(t
 type jewel struct {
 	idx                                                                         int
 	offset, x, y, h, angle, roll, extension, light, opacity, scale, pitch, spin float32
+}
+
+// 起步跟手，接近卡位时逐渐增大阻力，拖满一格仍能直接完成。
+func dragTravel(delta float32) float32 {
+	x := clamp(delta, -1, 1)
+	return x * (1 + .28*(1-x*x))
+}
+
+func (a *player) rewindSlide(dt float32) {
+	// 临界阻尼的解析解在掉帧时也不会越过零点，避免预览反方向的唱片。
+	const spring = 26
+	fall := float32(math.Exp(-spring * float64(dt)))
+	dv := (a.returnSpeed + spring*a.offset) * dt
+	a.offset = (a.offset + dv) * fall
+	a.returnSpeed = (a.returnSpeed - spring*dv) * fall
+	if abs(a.offset) < .0005 {
+		a.offset, a.returnSpeed = 0, 0
+	}
+}
+
+func (a *player) wheelStep(delta float32, now time.Time) int {
+	gap := now.Sub(a.lastWheel)
+	if gap > 320*time.Millisecond || delta*a.wheelCarry < 0 {
+		a.wheelCarry = 0
+	}
+	a.lastWheel = now
+	a.wheelCarry = clamp(a.wheelCarry+delta, -2, 2)
+	if abs(a.wheelCarry) < .9999 || now.Sub(a.lastNotch) < 155*time.Millisecond {
+		return 0
+	}
+	dir := 1
+	if a.wheelCarry > 0 {
+		dir = -1
+	}
+	a.lastNotch = now
+	a.wheelCarry += float32(dir)
+	return dir
 }
 
 // 拖动时直接预览换片时间线，松手沿同一进度继续播放。
@@ -48,9 +86,9 @@ func (a *player) finishSlide(delta float32) {
 			a.history = a.history[1:]
 		}
 	}
-	a.selectTrack(next, step, a.playing)
+	a.manualTrack(next, step, a.playing)
 	a.reveal = t
-	a.drift = min(4, abs(a.velocity)*.7)
+	a.drift = min(3, max(0, -float32(step)*a.velocity)*.62)
 	a.velocity = 0
 }
 func (d *display) layout(a *player) []jewel {
@@ -73,7 +111,7 @@ func (d *display) layout(a *player) []jewel {
 	}
 	take := ease(start, .725, t)
 	settle := arch(ease(.725, .93, t))
-	slide := ease(.20, .63, t)
+	slide := ease(.18, .63, t) + .028*arch(ease(.63, .80, t)) - .006*arch(ease(.80, .94, t))
 	shift := float32(step) * (1 - slide)
 	if !change {
 		shift = 0
@@ -132,7 +170,7 @@ func (d *display) layout(a *player) []jewel {
 		if change {
 			spread = mix(.169*w, .327*w, max(take, 1-ease(.14, .43, t)))
 		}
-		squeeze := arch(slide) * ease(.2, 1, dist) * (1 - far)
+		squeeze := arch(min(1, slide)) * ease(.2, 1, dist) * (1 - far)
 		spacing *= 1 - .21*squeeze
 		x := center + side*(u*spread+extra*spacing)
 		x = mix(x, center-.462*size*ext+o*sc*.36, lift)
@@ -149,12 +187,12 @@ func (d *display) layout(a *player) []jewel {
 			lift = 1
 			brightness = 1
 			tr := ease(0, .54, jn)
-			x = mix(x, w*.123, tr)
-			y = mix(y, h*(.307+.042*a.still()), tr) - .043*h*arch(tr)
-			angle = mix(angle, -.29, tr)
-			roll = mix(roll, -.055, tr)
+			x = mix(x, w*.128, tr)
+			y = mix(y, h*.48, tr) - .043*h*arch(tr)
+			angle = mix(angle, -.14, tr)
+			roll = mix(roll, 0, tr)
 			pitch = mix(pitch, -.11, tr)
-			size = mix(size, min(w*.184, h*.305), tr)
+			size = mix(size, min(w*.171, h*.302), tr)
 			ext = 0
 		}
 		if id == at && a.flip > 0 {
@@ -212,7 +250,7 @@ func (d *display) sleeve(a *player, j jewel) {
 	tex := d.textureFor(t)
 	sh := d.jewel
 	_, _, _, progress, _, _ := a.transition()
-	sh.params("lighting", float32(a.light), a.elapsed, 0, 0)
+	sh.params("lighting", float32(a.light), a.elapsed, flag(a.advanced), 0)
 	sh.params("solo", 0, a.hover[j.idx], j.scale, arch(ease(.35, .99, progress))*j.scale)
 	sh.params("pose", j.angle, j.pitch, j.roll, j.extension)
 	sh.params("state", j.spin, j.light, j.opacity, flag(t.tex.ID > 0))
@@ -223,22 +261,30 @@ func (d *display) sleeve(a *player, j jewel) {
 	draw(tex, j.x+x*j.h, j.y+y*j.h, r*j.h, b*j.h, white)
 	rl.EndShaderMode()
 }
-func (d *display) rail(a *player, front bool) {
+
+//go:embed assets/cabinet.jpg
+var cabinetData []byte
+
+//go:embed assets/guard.png
+var guardData []byte
+
+func (d *display) rail(a *player) {
 	w, h := d.w, d.h
 	fade := (1 - a.lyricsMode) * (1 - ease(.02, .42, a.journey))
 	if fade < .003 {
 		return
 	}
-	sh := d.rack
-	sh.params("dims", w, h, flag(front), fade)
-	sh.params("tone", a.hue[0], a.hue[1], a.hue[2], a.elapsed)
-	rl.BeginShaderMode(sh.Shader)
-	draw(d.white, 0, h*(.45+(1-fade)*.095), w, h*.365, white)
-	rl.EndShaderMode()
-	if front {
-		k := d.k
-		d.text(fmt.Sprintf("%02d    /    %02d", a.at+1, len(a.tracks)), w*.5, h*(.735+(1-fade)*.095), max(13, 14*k), .5, w*.087, 600, 2, alpha(accent, fade))
+	if d.guard.ID == 0 {
+		d.guard = texture(rl.LoadImageFromMemory(".png", guardData, int32(len(guardData))))
 	}
+	d.glow(w*.125, h*.662, w*.29, h*.065, alpha(rl.Black, .62*fade))
+	d.glow(w*.875, h*.662, w*.29, h*.065, alpha(rl.Black, .62*fade))
+	sh := d.rack
+	sh.params("lighting", float32(a.light), a.pan, 0, fade)
+	rl.BeginShaderMode(sh.Shader)
+	draw(d.guard, 0, h*(.5+(1-fade)*.095), w, h*198/1080, white)
+	rl.EndShaderMode()
+	d.text(fmt.Sprintf("%02d    /    %02d", a.at+1, len(a.tracks)), w*.5, h*.731, max(13, 14*d.k), .5, w*.087, 600, 2, alpha(accent, fade))
 }
 
 type rackKey struct {
@@ -249,27 +295,27 @@ type rackKey struct {
 func (d *display) backdrop(a *player, js []jewel) {
 	w, h := d.w, d.h
 	sh := d.stage
-	tex := d.textureFor(a.current())
-	sh.params("lighting", float32(a.light), 0, 0, 0)
-	sh.params("screen", mix(.5, .26, max(a.lyricsMode, a.towardDeck)), .366, w/h, .213)
-	sh.params("light", a.hue[0], a.hue[1], a.hue[2], max(a.lyricsMode, flag(a.current() == nil)))
-	sh.params("mood", a.elapsed, a.towardDeck, flag(tex.ID != d.white.ID), max(0, float32(tex.Mipmaps)-3.45))
+	if d.cabinet.ID == 0 {
+		d.cabinet = texture(rl.LoadImageFromMemory(".jpg", cabinetData, int32(len(cabinetData))))
+	}
+	sh.params("lighting", float32(a.light), a.pan, a.tilt, flag(a.advanced))
+	sh.params("light", a.hue[0], a.hue[1], a.hue[2], a.lyricsMode)
 	rl.BeginShaderMode(sh.Shader)
-	draw(tex, 0, 0, w, h, white)
+	draw(d.cabinet, 0, 0, w, h, white)
 	rl.EndShaderMode()
 	if len(js) == 0 {
 		return
 	}
-	d.rail(a, false)
+
 	for _, j := range js {
 		if j.scale > .19 {
 			continue
 		}
-		d.glow(j.x, j.y+j.h*.42, j.h*.98, j.h*.28, alpha(rl.Black, .82*j.opacity))
-		d.glow(j.x+.24*j.h, j.y, j.h*.51, j.h*1.26, alpha(rl.Black, .62*j.opacity))
+		d.glow(j.x, j.y+j.h*.42, j.h*1.29, j.h*.19, alpha(rl.Black, .82*j.opacity))
+		d.glow(j.x+.16*j.h, j.y+.05*j.h, j.h*.79, j.h*1.26, alpha(rl.Black, .62*j.opacity))
 		d.sleeve(a, j)
 	}
-	d.rail(a, true)
+	d.rail(a)
 }
 
 // 只有木架完全静止时才复用背景，正面黑胶、控件和波形仍按原分辨率绘制。
@@ -281,7 +327,7 @@ func (d *display) room(a *player, js []jewel) {
 		*bg = rl.RenderTexture2D{}
 		d.cacheValid = false
 	}
-	stable := len(js) > 0 && a.journey == 0 && a.lyricsMode == 0 && a.reveal == 1 && a.offset == 0 && a.liftByHand == 0 && a.pan == 0 && (len(a.hover) == 0 || len(a.hover) == 1 && a.hover[a.at] > 0) && a.hue == a.current().tint
+	stable := len(js) > 0 && a.journey == 0 && a.lyricsMode == 0 && a.reveal == 1 && a.offset == 0 && a.liftByHand == 0 && a.pan == 0 && a.tilt == 0 && (len(a.hover) == 0 || len(a.hover) == 1 && a.hover[a.at] > 0) && a.hue == a.current().tint
 	if !stable || !a.playing || w*h > 3840*2160 {
 		d.backdrop(a, js)
 		return
@@ -319,6 +365,9 @@ func (d *display) scene(a *player, js []jewel) {
 		d.drawInterior(a)
 	} else {
 		d.dropInterior()
+	}
+	if a.journey == 0 || a.current() == nil {
+		d.deck.dropSamples()
 	}
 	if a.current() == nil {
 		d.brand(w/2-51*k, h*.34, k)

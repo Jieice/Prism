@@ -1,5 +1,37 @@
-in vec3 point,normal,eye;
 flat in int material;
+in vec4 point;
+in vec3 normal;
+flat in vec3 eye;
+uniform sampler2D roomMap,depthMap;
+uniform vec4 shadowView;
+float occlusion(vec3 p){
+ vec3 projected=vec3((p.xy-p.z*shadowView.xy)*vec2(.444,.515)+.5,.50-p.z);
+ vec2 uv=projected.xy;
+ float z=projected.z-.002-max(abs(dFdx(projected.z)),abs(dFdy(projected.z)))*1.8;
+ float shadow=0.;
+ for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){
+   vec2 depth=texture(depthMap,uv+vec2(i,j)/1024.).rg;
+   shadow+=smoothstep(.0,.004,z-depth.r-depth.g/255.);
+ }
+ return shadow/9.;
+}
+vec3 relief(vec3 p,vec3 n){
+ vec3 dx=dFdx(p),dy=dFdy(p);
+ float lateral=abs(n.z)>.72?p.y:p.z;
+ float g=154.*lateral+1.4*sin(8.*p.x+sin(lateral*24.))+.26*sin(37.*p.x);
+ float h=.00039*sin(g)+.000105*sin(g*3.1)+.00008*sin(g*6.);
+ if(material==7){float r=length(p.xy);h=.00005*sin(1470.*r-2.*state.x)*smoothstep(.163,.19,r);}
+ else if(material!=0)h=.000038*sin(lateral*1040.+sin(p.x*25.));
+ vec3 a=cross(dy,n),b=cross(n,dx);float det=dot(dx,a);
+ return normalize(max(abs(det),1e-11)*n-sign(det)*(a*dFdx(h)+b*dFdy(h)));
+}
+vec3 gloss(vec3 n,vec3 v,vec3 l,float rough,vec3 f0){
+ vec3 h=normalize(l+v);float nh=sat(dot(n,h)),nl=sat(dot(n,l)),nv=max(.001,dot(n,v));
+ float a2=pow(rough,4.),k=sq(rough+1.)*.125;
+ float d=a2/(3.14159*sq(1.+nh*nh*(a2-1.)));
+ vec3 f=f0+(1.-f0)*pow(1.-sat(dot(v,h)),5.);
+ return d*f*nl/(4.*mix(nv,1.,k)*mix(nl,1.,k));
+}
 vec3 steel(float a){
  float n=.385+.13*sin(a*3.)+.23*cos(a*2.+.34)+.27*band(sin(a+.6),0.,.12);
  n+=.29*band(sin(a+.43),0.,.038)+.18*band(sin(a-1.22),0.,.076);
@@ -16,9 +48,9 @@ vec3 walnut(vec3 p,vec3 n){
  float dv=length(vec2(dFdx(v),dFdy(v)));
  float fine=fiber(vec2(u*17.,v*1.09))*(1.-smoothstep(.42,1.38,dv));
  float deep=fiber(vec2(u*6.7,v*.53));
- float grain=.91+.13*cos(v)*detail(dv)+.088*cos(4.*v+.33*sin(u*40.))*detail(4.*dv)
+ float grain=.91+.13*cos(v)*detail(dv)+.105*cos(4.*v+.33*sin(u*40.))*detail(4.*dv)
             +.044*sin(11.*v)*detail(11.*dv)+.06*sin(.43*v+2.*sin(5.*u));
- vec3 c=vec3(.55,.299,.147)*grain*(1.+.34*deep+.31*fine);
+ vec3 c=vec3(.49,.265,.146)*grain*(1.+.34*deep+.31*fine);
  if(n.z>.7){
     c*=.25+.75*smoothstep(.515,.59,length(p.xy));
     c*=1.-.77*band(length(p.xy-vec2(.543,-.344)),0.,.099);
@@ -27,7 +59,11 @@ vec3 walnut(vec3 p,vec3 n){
  return c;
 }
 void main(){
- vec3 p=point,n=normalize(normal),v=normalize(eye-p),r=reflect(-v,n);
+ if(shadowView.z>.5){float z=gl_FragCoord.z*255.;finalColor=vec4(floor(z)/255.,fract(z),0.,1.);return;}
+ // 还原齐次坐标，避免透视插值的缩放改变唱标半径和阴影坐标。
+ vec3 p=point.xyz/point.w,n=normalize(normal),v=normalize(eye-p);
+ if(lighting.z>.5)n=relief(p,n);
+ vec3 r=reflect(-v,n);
  vec3 light=lighting.x<.5?vec3(1.,.85,.66):(lighting.x<1.5?vec3(.84,.94,1.):vec3(1.,.61,.34));
  float lit=max(dot(n,normalize(vec3(-.44,-.38,.81))),0.);
  float edge=pow(1.-sat(dot(n,v)),4.);
@@ -67,21 +103,46 @@ void main(){
  }
  if(material==8){
     float along=abs(n.z)>.75?p.x:p.z;
-    c*=.83+.122*cos(along*880.)*detail(880.*tint.w);
+    c*=.86+.16*cos(along*880.)*detail(880.*length(vec2(dFdx(along),dFdy(along))));
  }
  if(material==9)c=ivory*.92;
- if(p.z<=.001&&p.x>.07&&p.y<.26){
+ if(shadowView.w<.5&&p.z<=.001&&p.x>.07&&p.y<.26){
     vec2 arm=rot(solo.y)*(p.xy-vec2(.536,-.361)-vec2(.017,.029)*(1.+solo.z));
     float dist=length(vec2(arm.x-clamp(arm.x,-.139,.44),arm.y));
     c*=1.-(.69-.24*solo.z)*band(dist,0.,.026+.015*solo.z);
     c*=1.-.56*band(length(arm-vec2(.42,.011)),0.,.042);
  }
  // 窗光和台灯分别从唱机左右两侧落下。
- float lamp=band(p.x-.26*p.y,.56,.45);
- float window=band(p.x+.23*p.y,-.34,.46);
+ float lamp=band(p.x-.26*p.y,-.54,.50);
+ float window=band(p.x+.23*p.y,.24,.48);
  vec3 warm=vec3(1.,.53,.22),cool=vec3(.42,.62,1.);
  if(lighting.x<.5)c=c*vec3(.91,.89,.88)+(.32*c+.023)*(lamp*warm+.77*window*cool)*sat(n.z);
  else if(lighting.x<1.5)c+=window*(.15*c+.024)*silver*sat(n.z);
  else c+=window*(.34*c+.04)*warm*sat(n.z);
- finalColor=vec4(c,state.z);
+ if(material==1||material==3||material==8){
+    float bevel=band(r.z,.49,.093)+.62*band(r.x,-.84,.044);
+    c+=.18*bevel*mix(silver,ivory,.48);
+ }
+ float rimLight=pow(1.-sat(dot(v,n)),2.)*max(0.,dot(n,normalize(vec3(-.81,-.57,.37))));
+ c+=mix(light,cool,lighting.x<.5?.72:.0)*rimLight*.38;
+ c*=1.-.21*band(p.x-.36*p.y,-.21,.082)*sat(n.z)*(lighting.x<.5?.25:1.);
+ if(lighting.z>.5){
+  bool metal=material==1||material==3||material==6||material==8;
+  float rough=metal?.31:(material==7?.29:.48);
+  vec3 f0=metal?mix(silver,ivory,material==3?.95:.19)*.61:vec3(.043);
+  vec3 l=normalize(vec3(shadowView.xy,1.));
+  float shade=shadowView.w>.5?occlusion(p):0.;
+  vec3 bounced=vec3(0.);
+  if(lighting.w>.5){
+    vec2 uv=clamp(vec2(.5+.45*r.x,.34-.27*r.z+.08*r.y),.004,.996);
+    vec2 dx=vec2(.014*rough,0.);
+    bounced=.25*(texture(roomMap,uv+dx).rgb+texture(roomMap,uv-dx).rgb+texture(roomMap,uv+dx.yx).rgb+texture(roomMap,uv-dx.yx).rgb);
+  }
+  float fresnel=pow(1.-sat(dot(n,v)),4.);
+  c+=bounced*(metal?.36:(material==7?.095:.042))*(.58+fresnel);
+  c+=light*(.27*gloss(n,v,l,rough,f0)+.12*gloss(n,v,normalize(vec3(-.49,.48,1.)),.43,f0));
+  c*=.93+.17*sat(dot(n,l));
+  c*=1.-.49*shade;
+ }
+ finalColor=vec4(c*mix(1.,state.z,state.y),state.z);
 }

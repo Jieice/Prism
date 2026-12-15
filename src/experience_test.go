@@ -80,6 +80,7 @@ func TestLibrarySession(t *testing.T) {
 	a.freq[1] = 190
 	a.q[1] = 1.8
 	a.balance = .11
+	a.advanced, a.quietRack = true, true
 	if e := a.savePrefs(true); e != nil {
 		t.Fatal(e)
 	}
@@ -88,7 +89,7 @@ func TestLibrarySession(t *testing.T) {
 	b.sleep(true)
 	b.loadPrefs(path)
 	b.append(paths, false)
-	if !b.remember || !b.muted || b.vol != a.vol || b.eq != a.eq || b.delay != 300 || b.at != 1 || !b.current().favorite || math.Abs(b.song.time()-.85) > .001 || b.balance != a.balance || b.q != a.q || b.freq != a.freq || b.playing {
+	if !b.advanced || !b.quietRack || !b.remember || !b.muted || b.vol != a.vol || b.eq != a.eq || b.delay != 300 || b.at != 1 || !b.current().favorite || math.Abs(b.song.time()-.85) > .001 || b.balance != a.balance || b.q != a.q || b.freq != a.freq || b.playing {
 		t.Fatal("session restore")
 	}
 	if e := b.savePrefs(false); e != nil {

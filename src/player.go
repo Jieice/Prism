@@ -13,6 +13,8 @@ import (
 )
 
 type player struct {
+	listening                  *listening
+	findArt                    *artPicker
 	identify                   *identification
 	pending                    chan string
 	nextSong                   *source
@@ -69,7 +71,7 @@ type player struct {
 	drag                                                                           string
 	dragX                                                                          float32
 	dragIndex                                                                      int
-	lastWheel                                                                      time.Time
+	lastWheel, lastNotch, cueUntil                                                 time.Time
 	mouse                                                                          bool
 	hovered                                                                        int
 	lastCleanup                                                                    int
@@ -235,7 +237,7 @@ func (a *player) adopt(idx, step int, s *source) {
 	a.reveal = 0
 	a.rotation = 0
 	a.row = 0
-	a.offset = 0
+	a.offset, a.returnSpeed = 0, 0
 	a.held = nil
 	if a.song == nil {
 		a.notice("无法读取这首歌，试试其他曲目")
@@ -266,6 +268,7 @@ func (a *player) toggle() {
 	a.applyEQ()
 	balance(a.balance)
 	a.applyLevel()
+	a.cueUntil = time.Time{}
 	a.playing = a.song.route(a.output, a.exclusive)
 	if !a.playing && a.exclusive {
 		a.exclusive = false
@@ -298,7 +301,11 @@ func (a *player) step(dir int, auto bool) {
 			}
 		}
 	}
-	a.selectTrack(idx, dir, a.playing || auto)
+	if auto {
+		a.selectTrack(idx, dir, true)
+	} else {
+		a.manualTrack(idx, dir, a.playing)
+	}
 }
 func (a *player) seek(v float64) {
 	a.syncSong(true)
@@ -361,6 +368,9 @@ func (a *player) request(i int) {
 	}
 }
 func (a *player) update(dt float32) {
+	if !a.cueUntil.IsZero() && time.Now().After(a.cueUntil) {
+		a.stopChime()
+	}
 	a.syncSong(a.planMode != a.mode || a.planShuffle != a.shuffle || a.planNormalize != a.normalize || a.planCount != len(a.tracks))
 	if changed := deviceChanged(); changed != 0 || a.playing && outputLost() {
 		pause := changed == 0 || a.output.id == "" && changed&1 != 0
@@ -489,7 +499,9 @@ func (a *player) update(dt float32) {
 		}
 	}
 	if a.drag != "deck" {
-		a.offset = towards(a.offset, 0, dt*10)
+		if a.offset != 0 {
+			a.rewindSlide(dt)
+		}
 	}
 	if a.offset == 0 && a.drag != "deck" {
 		a.held = nil
@@ -499,7 +511,7 @@ func (a *player) update(dt float32) {
 		a.previous = -1
 		a.distance = 0
 	}
-	a.drift = towards(a.drift, 0, dt*8)
+	a.drift = towards(a.drift, 0, 1-float32(math.Exp(-5*float64(dt))))
 	if a.showLyrics || a.focus {
 		a.flipped = false
 	}
@@ -554,6 +566,12 @@ func (a *player) update(dt float32) {
 	}
 }
 func (a *player) close() {
+	a.dismissRecognition()
+	if a.listening != nil {
+		<-a.listening.finished
+		a.listening = nil
+	}
+	a.closeArtPicker()
 	a.syncSong(true)
 	a.stopAnalysis()
 	setMeter(false)
@@ -604,8 +622,9 @@ func (a *player) sleep(on bool) {
 	a.sleeping = on
 	pos, _ := a.position()
 	if on {
+		a.stopChime()
 		a.drag = ""
-		a.offset = 0
+		a.offset, a.returnSpeed = 0, 0
 		a.liftByHand = 0
 		a.held = nil
 		a.asleepAt = pos

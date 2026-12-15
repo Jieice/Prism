@@ -49,3 +49,52 @@ func TestRecognitionResponse(t *testing.T) {
 		}
 	}
 }
+
+func TestSystemRecognitionConsent(t *testing.T) {
+	a := player{at: -1}
+	a.askSystem()
+	a.confirmRecognition()
+	if a.identify == nil || !a.identify.system || a.pending != nil || a.listening != nil {
+		t.Fatal("empty library or premature capture")
+	}
+	done := make(chan listenResult, 1)
+	a.listening = &listening{finished: done, cancel: make(chan struct{})}
+	wav := make([]byte, 44+listenRate*2)
+	for j := 44; j < len(wav); j += 2 {
+		wav[j] = 38
+	}
+	done <- outputClip(wav)
+	a.pollRecognition()
+	if a.pending != nil || a.listening != nil || len(a.identify.clip) != len(wav) || binary.LittleEndian.Uint32(wav[24:]) != listenRate || binary.LittleEndian.Uint32(wav[40:]) != listenRate*2 {
+		t.Fatal("unexpected capture result")
+	}
+	a.dismissRecognition()
+	if a.identify != nil || a.pending != nil || wav[44] != 0 {
+		t.Fatal("discard")
+	}
+	a.askSystem()
+	a.listening = &listening{finished: done, cancel: make(chan struct{})}
+	a.dismissRecognition()
+	select {
+	case <-a.listening.cancel:
+	default:
+		t.Fatal("capture not cancelled")
+	}
+	done <- listenResult{wav: []byte{1}}
+	a.pollRecognition()
+	if a.identify != nil || a.listening != nil || a.pending != nil {
+		t.Fatal("cancelled capture was delivered")
+	}
+}
+func TestOutputRejectsSilenceAndShortClips(t *testing.T) {
+	for _, wav := range [][]byte{nil, make([]byte, 44+listenRate*2), make([]byte, 44+listenRate)} {
+		if len(wav) == 44+listenRate {
+			for j := 44; j < len(wav); j += 2 {
+				wav[j] = 80
+			}
+		}
+		if r := outputClip(wav); r.problem == "" || r.wav != nil {
+			t.Fatal("empty or short capture accepted")
+		}
+	}
+}

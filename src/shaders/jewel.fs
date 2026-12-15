@@ -14,6 +14,15 @@ vec3 front(vec2 p,float lod){
  col+=.013*(noise(gl_FragCoord.xy)-.5);
  col+=ivory*(.26*stripe(edge-.001,.0008)+.08*stripe(x-.033,.0006))*(.6+.4*cos(l*4.));
  col+=.075*ivory*band(ey,.002,.006)*band(x,.16,.36);
+ vec3 rimLight=lighting.x<.5?vec3(.61,.78,1.):(lighting.x<1.5?silver:vec3(1.,.67,.38));
+ col*=.82+.18*smoothstep(.0,.34,1.-y)+.075*(1.-x);
+ col+=rimLight*(.065*band(l,.41,.18)+.16*band(ey,.003,.003)*(1.-y));
+ col+=ivory*.14*band(x,.995,.003)*band(y,.43,.38);
+ if(lighting.z>.5){
+   float tooth=noise(floor(uv*720.))-.5;
+   float coat=band(l+.009*tooth,.21,.049)+.56*band(l,.31,.027);
+   col+=rimLight*(.058*coat+.016*tooth+.12*band(edge,.002,.0016));
+ }
  return col;
 }
 vec4 trace(vec3 o,vec3 d,float lod){

@@ -67,6 +67,22 @@ func TestVisual(t *testing.T) {
 	a.toggle()
 	wait(6)
 	snap(t, "shelf")
+	checkActions := func() {
+		frame(&input{x: d.w - 300*d.k, y: 37 * d.k, pressed: true})
+		if a.identify == nil || !a.identify.system || a.listening != nil || a.pending != nil {
+			t.Fatal("recognition must wait for consent")
+		}
+		frame(&input{pressed: true})
+		frame(&input{x: 241 * d.k, y: 37 * d.k, pressed: true})
+		if a.findArt == nil || a.findArt.done != nil {
+			t.Fatal("cover search must wait for consent")
+		}
+		frame(&input{pressed: true})
+		if a.identify != nil || a.findArt != nil {
+			t.Fatal("close artwork dialog")
+		}
+	}
+	checkActions()
 	frame(&input{x: 760, y: 38, pressed: true})
 	wait(63)
 	if !a.focus || d.w != float32(rl.GetMonitorWidth(0)) {
@@ -78,16 +94,48 @@ func TestVisual(t *testing.T) {
 		t.Fatal("fade", a.chrome)
 	}
 	snap(t, "focus")
+	// 纯色封面只能改变唱标，不能染到黑胶外圈。
+	saved := a.current().tex
+	centerX, _, scale := d.discSize(a)
+	for _, advanced := range []bool{false, true} {
+		a.advanced = advanced
+		var samples [2][2]C4
+		for j, col := range []C4{rl.Red, rl.Blue} {
+			a.current().tex = texture(rl.GenImageColor(64, 64, col))
+			wait(2)
+			im := rl.LoadImageFromTexture(d.deck.samples.Texture)
+			if im == nil {
+				t.Fatal("deck frame")
+			}
+			for k, dx := range []float32{-.08, -.36} {
+				samples[j][k] = rl.GetImageColor(*im, int32(2*(centerX-float32(int(centerX-.69*scale))+scale*dx)), im.Height-int32(scale))
+			}
+			rl.UnloadImage(im)
+			rl.UnloadTexture(a.current().tex)
+			a.current().tex = saved
+		}
+		if int(samples[0][0].R)-int(samples[1][0].R) < 75 || absInt(int(samples[0][1].R)-int(samples[1][1].R)) > 12 {
+			t.Fatal("vinyl label", advanced, samples)
+		}
+	}
+	a.advanced = false
+	wait(2)
+	if d.deck.shadows.ID != 0 {
+		t.Fatal("shadow buffer still allocated")
+	}
+	if d.w == 1920 && d.h == 1080 && (!rl.IsRenderTextureValid(d.deck.samples) || d.deck.samples.Texture.Width < 1920 || d.deck.samples.Texture.Height < 1080) {
+		t.Fatal("missing deck supersampling")
+	}
 	for _, light := range []int{1, 2, 0} {
 		a.light = light
 		wait(2)
-		if d.ambience != light || !rl.IsTextureValid(d.environment) || d.deck.mesh.VaoID == 0 || d.background.ID != 0 {
+		if d.ambience != light || !rl.IsTextureValid(d.environment) || d.deck.mesh.VaoID == 0 || d.background.ID != 0 || d.cabinet.ID != 0 || d.guard.ID != 0 {
 			t.Fatal("listening room", light)
 		}
 	}
 	coverID := a.current().tex.ID
 	d.releaseRoom()
-	if d.environment.ID != 0 || d.deck.material.Maps != nil {
+	if d.environment.ID != 0 || d.deck.samples.ID != 0 || d.deck.material.Maps != nil {
 		t.Fatal("listening room resources still active")
 	}
 	wait(2)
@@ -104,7 +152,7 @@ func TestVisual(t *testing.T) {
 	a.toggle()
 	wait(48)
 	if j := a.line() + 1; j < len(a.lines) {
-		frame(&input{x: d.w * .61, y: d.h*.518 + min(d.h*.072, 64*d.k), pressed: true})
+		frame(&input{x: d.w * .61, y: d.h*.154 + min(d.h*.066, 57*d.k), pressed: true})
 		if delta := a.song.time() - a.lines[j].sec; delta < -.005 || delta > .4 {
 			t.Fatal("click lyric", delta)
 		}
@@ -112,7 +160,7 @@ func TestVisual(t *testing.T) {
 	a.toggle()
 	frame(&input{x: d.w - 96*d.k, y: 39 * d.k, pressed: true})
 	wait(92)
-	if a.focus || d.w != 1320 || d.h != 828 || d.environment.ID != 0 {
+	if a.focus || d.w != 1320 || d.h != 828 || d.environment.ID != 0 || d.deck.samples.ID != 0 {
 		t.Fatal("restore", d.w, d.h)
 	}
 	frame(&input{x: 1058, y: 750, pressed: true})
@@ -296,6 +344,7 @@ func TestVisual(t *testing.T) {
 		t.Fatal("resize", d.w, d.h)
 	}
 	snap(t, "compact")
+	checkActions()
 	in = &input{x: 732, y: 516, wheel: 1}
 	frame(in)
 	if in.tip != "1%" || a.muted {

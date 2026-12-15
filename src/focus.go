@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	rl "github.com/gen2brain/raylib-go/raylib"
 	"math"
 	"time"
@@ -58,10 +57,9 @@ func (a *player) openEQ() {
 	a.drawer = 0
 	a.drag = ""
 }
-func (a *player) still() float32 { return 1 - a.chrome*a.chrome*(3-2*a.chrome) }
 func (d *display) discSize(a *player) (float32, float32, float32) {
-	s := min(d.w*.33, d.h*(.483+.073*a.still()))
-	return d.w * .254, d.h * (.548 + .05*a.still()), s
+	s := min(d.w*.427, d.h*.614)
+	return d.w*.5 - .098*s, d.h * .511, s
 }
 func (d *display) platter(a *player, tex rl.Texture2D) {
 	cx, cy, size := d.discSize(a)
@@ -72,15 +70,14 @@ func (d *display) platter(a *player, tex rl.Texture2D) {
 	appear := ease(.13, .52, jn)
 	if appear > 0 {
 		cy += size * .32 * (1 - appear)
-		d.glow(cx+.05*size, cy+size*.48, size*2.28, size*.57, alpha(rl.Black, .94*appear))
-		d.glow(cx+.02*size, cy+.32*size, size*2.52, size*1.7, alpha(rl.Black, .64*appear))
-		d.glow(cx, cy+size*.5, size*1.48, size*.19, alpha(accent, .1*appear))
-		d.glow(cx-.52*size, cy+.60*size, size*.46, size*.082, alpha(rl.Black, .87*appear))
-		d.glow(cx+.72*size, cy+.495*size, size*.46, size*.082, alpha(rl.Black, .87*appear))
+		d.glow(cx+.094*size, cy+size*.44, size*2.22, size*.44, alpha(rl.Black, .95*appear))
+		d.glow(cx+.09*size, cy+.31*size, size*2.55, size*1.38, alpha(rl.Black, .62*appear))
+		// 两个前脚在固定视角下的投影，阴影与底座一起入场。
+		for _, foot := range []float32{-.524, .699} {
+			d.glow(cx+foot*size, cy+.492*size, .33*size, .084*size, alpha(rl.Black, .97*appear))
+		}
 	}
-	pitch := .855 + .042*a.tilt
-	yaw := -.125 + .045*a.pan
-	roll := -.082 + .021*a.pan
+	pitch, yaw, roll := float32(1.07), float32(0), float32(0)
 	if appear > 0 {
 		d.drawDeck(a, cx, cy, size, pitch, yaw, roll, appear, max(a.lift, 1-settle), ease(.91, 1, settle))
 	}
@@ -103,40 +100,30 @@ func (d *display) platter(a *player, tex rl.Texture2D) {
 	}
 }
 func (d *display) focusView(a *player, i *input) {
-	a.pan = towards(a.pan, clamp(i.x/d.w*2-1, -1, 1), .09)
-	a.tilt = towards(a.tilt, clamp(i.y/d.h*2-1, -1, 1), .09)
+	a.pan, a.tilt = 0, 0
 	t := a.current()
 	if t == nil {
 		return
 	}
 	cx, cy, size := d.discSize(a)
-	if math.Hypot(float64(i.x-cx), float64(i.y-cy)) < float64(size*.505) && !i.blocked {
+	if math.Hypot(float64(i.x-cx), float64(i.y-cy-.022*size)/.485) < float64(size*.50) && !i.blocked {
 		i.hand = true
 		if i.pressed {
 			a.toggle()
 		}
 	}
 	k, w, h := d.k, d.w, d.h
-	x := w * .565
-	maxW := w * .393
-	drift := h * .053 * a.still()
-	y := h*.191 + drift
+	x := w * .5
+	// 字幕留在窗景上方，给转盘、唱臂和底部波形让出空间。
+	base := h * .164
+	headline := t.title + "    ·    " + t.artist
 	if len(a.lines) == 0 {
-		y = h*.346 + drift
-	}
-	d.text(fmt.Sprintf("%02d    /    %02d      ·      %s", a.at+1, len(a.tracks), t.format), x, y-54*k, 12*k, 0, maxW, 500, 2, alpha(accent, .84))
-	d.text(t.title, x, y-10*k, 32*k, 0, maxW, 700, 0, white)
-	d.text(t.artist, x, y+26*k, 16*k, 0, maxW, 400, 0, alpha(white, .73))
-	x = w * .565
-	line(x, y+58*k, x+w*.34, y+58*k, 1, alpha(white, .12))
-	line(x, y+58*k, x+44*k, y+58*k, 1.5*k, accent)
-	if len(a.lines) == 0 {
-
-		pos, dur := a.position()
-		d.text(clock(pos)+"    /    "+clock(dur), x, y+106*k, 21*k, 0, 0, 400, 2, white)
+		d.text(t.title, x, base-21*k, 27*k, .5, w*.6, 700, 0, white)
+		d.text(t.artist, x, base+17*k, 16*k, .5, w*.6, 400, 0, accent)
 		return
 	}
-	d.verses(a, i, x, h*.518+drift, w*.404, y+78*k, h*.745+drift, 0)
+	d.text(headline, x, base-47*k, 15*k, .5, w*.52, 600, 0, accent)
+	d.verses(a, i, x, base, w*.72, base-30*k, base+min(78*k, h*.085)+4*k, .5)
 }
 func (d *display) cinemaHeader(a *player, i *input) {
 	k := d.k

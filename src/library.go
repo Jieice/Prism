@@ -141,11 +141,12 @@ func bestCover(path string, embedded []byte) image.Image {
 		options = nil
 	}
 	read(base + ".jpg")
+	read(base + ".jpeg")
 	read(base + ".png")
 	if im := decode(); im != nil {
 		return im
 	}
-	for _, name := range []string{"cover.jpg", "folder.jpg"} {
+	for _, name := range []string{"cover.jpg", "folder.jpg", "cover.png", "folder.png"} {
 		options = nil
 		read(filepath.Join(filepath.Dir(path), name))
 		if im := decode(); im != nil {
@@ -179,7 +180,10 @@ func cover(t *track) (r artResult) {
 			img = pic.Data
 		}
 	}
-	src := bestCover(t.path, img)
+	src := savedCover(t.path, info)
+	if src == nil {
+		src = bestCover(t.path, img)
+	}
 	if src == nil {
 		return
 	}

@@ -42,6 +42,8 @@ static void notifyDevice(const ma_device_notification *n){
 int outputLost(void){return InterlockedExchange(&lost,0);}
 
 static int started, rate;
+static float cue[CUE_SAMPLES];
+static int cueFrame=-1;
 static float level=0.6f, gain=1, goal=1, step, peaks[2];
 static int remaining, metering;
 void setMeter(int enabled){
@@ -124,7 +126,7 @@ void fadeSong(void){
 void pauseSong(Source* s){
     if (s!=active || !started)return;
     ma_device_stop(&output);
-    started=0;active=NULL;fadeOut=0;InterlockedExchange(&lost,0);
+    started=0;active=NULL;fadeOut=0;cueFrame=-1;InterlockedExchange(&lost,0);
     if(output.playback.shareMode==ma_share_mode_exclusive){ma_device_uninit(&output);rate=0;}
 }
 void audioExit(void){
@@ -185,6 +187,7 @@ unsigned bits(Source* s){return s->depth;}
 double duration(Source* s){return (double)s->frames/s->rate;}
 void setLevel(float v){
     AcquireSRWLockExclusive(&guard);
+    if(v==0)cueFrame=-1;
     targetLevel=v;levelFrames=active?rate/50:0;
     if(levelFrames)levelStep=(v-level)/levelFrames;else level=v;
     ReleaseSRWLockExclusive(&guard);
@@ -286,6 +289,19 @@ static void render(ma_device* d,void* dst,const void* in,ma_uint32 frames){
         }
     }
     if(n<frames)memset(out+n*2,0,(frames-n)*2*sizeof(float));
+    // 在最终输出端叠加，避免均衡器或曲目增益放大换片音。
+    if(cueFrame>=0){
+        for(ma_uint32 j=0;j<frames;j++,cueFrame++){
+            double pos=cueFrame*(double)CUE_HZ/rate;
+            int k=(int)pos;
+            if(k>=CUE_SAMPLES-1){cueFrame=-1;break;}
+            float tick=(cue[k]+(cue[k+1]-cue[k])*(pos-k))*targetLevel;
+            for(int ch=0;ch<2;ch++){
+                float x=out[2*j+ch];
+                out[2*j+ch]=x+tick*fmaxf(0,1-fabsf(x));
+            }
+        }
+    }
     ReleaseSRWLockExclusive(&guard);
 }
 Endpoint *listOutputs(unsigned *count){
@@ -310,12 +326,12 @@ Endpoint *listOutputs(unsigned *count){
     return list;
 }
 int streamRate(void){return rate ? output.playback.internalSampleRate : 0;}
-int startSong(Source* s,const uint16_t *id,int exclusive){
-    if(rate!=s->rate){
+static int prepareOutput(int hz,const uint16_t *id,int exclusive){
+    if(rate!=hz || (output.playback.shareMode==ma_share_mode_exclusive)!=!!exclusive){
         audioExit();
         ma_device_config cfg=ma_device_config_init(ma_device_type_playback);
         cfg.playback.format=ma_format_f32;cfg.playback.channels=2;
-        cfg.sampleRate=s->rate;cfg.dataCallback=render;cfg.notificationCallback=notifyDevice;
+        cfg.sampleRate=hz;cfg.dataCallback=render;cfg.notificationCallback=notifyDevice;
         cfg.wasapi.noAutoStreamRouting=MA_TRUE;
         ma_device_id device={0};
         if(id && *id){
@@ -326,14 +342,74 @@ int startSong(Source* s,const uint16_t *id,int exclusive){
         ma_backend backend=ma_backend_wasapi;
         ma_result ok=ma_device_init_ex(&backend,1,NULL,&cfg,&output);
         if(ok!=MA_SUCCESS)return 0;
-        rate=s->rate;
-        if(exclusive && (output.playback.shareMode!=ma_share_mode_exclusive || output.playback.internalSampleRate!=s->rate)){
+        rate=hz;
+        if(exclusive && (output.playback.shareMode!=ma_share_mode_exclusive || output.playback.internalSampleRate!=hz)){
             audioExit();return 0;
         }
     }
+    return 1;
+}
+void stopCue(void){
+    AcquireSRWLockExclusive(&guard);
+    cueFrame=-1;
+    int alone=started && !active;
+    ReleaseSRWLockExclusive(&guard);
+    if(alone)pauseSong(NULL);
+}
+int playCue(const float *data,const uint16_t *id){
+    if(!targetLevel)return 0;
+    if(!started && !prepareOutput(rate?rate:48000,id,0))return 0;
+    AcquireSRWLockExclusive(&guard);
+    memcpy(cue,data,sizeof(cue));cueFrame=0;
+    ReleaseSRWLockExclusive(&guard);
+    if(!started){
+        started=ma_device_start(&output)==MA_SUCCESS;
+        if(!started){cueFrame=-1;audioExit();return 0;}
+    }
+    return 1;
+}
+int startSong(Source* s,const uint16_t *id,int exclusive){
+    stopCue();
+    if(!prepareOutput(s->rate,id,exclusive))return 0;
     InterlockedExchange(&lost,0);
     active=s;fadeIn=rate/50;fadeOut=0;level=targetLevel;levelFrames=0;pan=panTarget;panFrames=0;
     started=ma_device_start(&output)==MA_SUCCESS;
     if(!started){active=NULL;audioExit();}
     return started;
+}
+
+// Keep the loopback buffer native until the device thread has joined.
+typedef struct {
+    ma_device device;
+    LONG used;
+    int capacity;
+    int16_t pcm[];
+} ListenBuffer;
+static void collectPCM(ma_device *device, void *out, const void *input, ma_uint32 frames){
+    ListenBuffer *b=device->pUserData;
+    LONG offset=InterlockedCompareExchange(&b->used,0,0);
+    int n=min((int)frames,b->capacity-offset);
+    if(n<=0 || !input)return;
+    memcpy(b->pcm+offset,input,n*sizeof(int16_t));
+    InterlockedExchange(&b->used,offset+n);
+}
+void *beginListen(int hz,int capacity){
+    ListenBuffer *b=calloc(1,sizeof(*b)+capacity*sizeof(int16_t));
+    if(!b)return NULL;
+    b->capacity=capacity;
+    ma_device_config cfg=ma_device_config_init(ma_device_type_loopback);
+    cfg.capture.format=ma_format_s16;cfg.capture.channels=1;cfg.sampleRate=hz;
+    cfg.dataCallback=collectPCM;cfg.pUserData=b;cfg.wasapi.noAutoStreamRouting=MA_TRUE;
+    ma_backend backend=ma_backend_wasapi;
+    if(ma_device_init_ex(&backend,1,NULL,&cfg,&b->device)!=MA_SUCCESS){free(b);return NULL;}
+    if(ma_device_start(&b->device)!=MA_SUCCESS){ma_device_uninit(&b->device);free(b);return NULL;}
+    return b;
+}
+int listenFrames(void *ptr){return InterlockedCompareExchange(&((ListenBuffer*)ptr)->used,0,0);}
+int endListen(void *ptr,void *dst){
+    ListenBuffer *b=ptr;
+    ma_device_uninit(&b->device);
+    int n=b->used;
+    if(dst)memcpy(dst,b->pcm,n*sizeof(int16_t));
+    SecureZeroMemory(b->pcm,n*sizeof(int16_t));free(b);return n;
 }

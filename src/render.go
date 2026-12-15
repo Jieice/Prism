@@ -99,19 +99,19 @@ type label struct {
 	age int
 }
 type display struct {
-	deck                      turntable
-	environment               rl.Texture2D
-	ambience                  int
-	interior                  shader
-	background                rl.RenderTexture2D
-	cached                    rackKey
-	cacheValid                bool
-	stage, jewel, rack, panel shader
-	white, shadow             rl.Texture2D
-	fonts                     map[textKey]*label
-	slots                     [27]jewel
-	frame                     int
-	w, h, k                   float32
+	deck                        turntable
+	environment, cabinet, guard rl.Texture2D
+	ambience                    int
+	interior                    shader
+	background                  rl.RenderTexture2D
+	cached                      rackKey
+	cacheValid                  bool
+	stage, jewel, rack, panel   shader
+	white, shadow               rl.Texture2D
+	fonts                       map[textKey]*label
+	slots                       [27]jewel
+	frame                       int
+	w, h, k                     float32
 }
 
 func texture(im *rl.Image) rl.Texture2D {
@@ -152,6 +152,14 @@ func (d *display) releaseRoom() {
 	d.dropRack()
 }
 func (d *display) dropRack() {
+	if d.cabinet.ID != 0 {
+		rl.UnloadTexture(d.cabinet)
+		d.cabinet = rl.Texture2D{}
+	}
+	if d.guard.ID != 0 {
+		rl.UnloadTexture(d.guard)
+		d.guard = rl.Texture2D{}
+	}
 	if d.background.ID != 0 {
 		rl.UnloadRenderTexture(d.background)
 		d.background = rl.RenderTexture2D{}

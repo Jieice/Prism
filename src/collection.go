@@ -16,8 +16,10 @@ import (
 )
 
 type extras struct {
-	queue               []int
-	tagCursor, tagStart int
+	advanced, quietRack     bool
+	wheelCarry, returnSpeed float32
+	queue                   []int
+	tagCursor, tagStart     int
 
 	editing  bool
 	band     int
@@ -254,6 +256,7 @@ func (a *player) filtered() []int {
 }
 
 type preferences struct {
+	Advanced, QuietRack                      bool
 	Version                                  int
 	Remember                                 bool
 	Volume                                   float32
@@ -282,6 +285,7 @@ func (a *player) loadPrefs(path string) {
 		return
 	}
 	a.remember = true
+	a.advanced, a.quietRack = p.Advanced, p.QuietRack
 	a.vol = clamp(p.Volume, 0, 1)
 	a.muted = p.Muted
 	a.normalize = p.Normalize
@@ -331,6 +335,7 @@ func (a *player) savePrefs(on bool) error {
 		p.Language = a.language
 		p.Delay = a.delay
 		p.Light = a.light
+		p.Advanced, p.QuietRack = a.advanced, a.quietRack
 		if t := a.current(); t != nil {
 			p.Track = t.path
 			p.Position, _ = a.position()
@@ -420,7 +425,7 @@ func (a *player) playResult(ids []int, j int) {
 	} else {
 		a.order(nil)
 	}
-	a.selectTrack(j, 0, true)
+	a.manualTrack(j, 0, true)
 	a.list = false
 	a.searching = false
 }

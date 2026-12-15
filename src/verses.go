@@ -29,7 +29,7 @@ func (d *display) verses(a *player, i *input, x, base, width, top, bottom, align
 	pos -= float64(a.delay) / 1000
 	spacing := min(68*k, d.h*.081)
 	if a.focus {
-		spacing = min(78*k, d.h*.085)
+		spacing = min(57*k, d.h*.066)
 	}
 	for j := max(0, idx-5); j < min(len(a.lines), idx+6); j++ {
 		off := float32(j) - a.row
@@ -45,10 +45,14 @@ func (d *display) verses(a *player, i *input, x, base, width, top, bottom, align
 			weight = 700
 			font = (23 + 4*flag(a.focus)) * k
 			c = white
-			if a.focus {
+			if a.focus && align == 0 {
 				box(x-20*k, y-11*k, 2.2*k, 22*k, k, accent)
 				d.glow(x-19*k, y, 19*k, 89*k, alpha(accent, .4))
 			}
+		}
+		if a.focus && !active {
+			font = 15 * k
+			c = alpha(white, .74)
 		}
 		if i.hit(x+width*(.5-align), y, width, spacing-1) {
 			c = accent
@@ -58,7 +62,7 @@ func (d *display) verses(a *player, i *input, x, base, width, top, bottom, align
 		}
 		l := a.lines[j]
 		main, tr := l.pair(a.language)
-		if tr != "" {
+		if tr != "" && (!a.focus || active) {
 			y -= 11 * k
 			d.text(tr, x, y+font*.56+11*k, 14*k, align, width, 400, 0, alpha(sub, float32(c.A)/255*.92))
 		}

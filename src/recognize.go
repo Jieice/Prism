@@ -36,9 +36,11 @@ import "C"
 import (
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	rl "github.com/gen2brain/raylib-go/raylib"
 	"os"
 	"strings"
+	"time"
 	"unsafe"
 )
 
@@ -46,6 +48,10 @@ const clipSeconds = 12
 const quotaMessage = "识曲额度已用完，请稍后再试或设置 AUDD_API_TOKEN"
 
 type identification struct {
+	system     bool
+	stop       chan struct{}
+	original   string
+	clip       []byte
 	track      *track
 	start, end float64
 	done       chan string
@@ -57,7 +63,7 @@ func (a *player) askRecognition(pos float64) {
 		a.notice("上一次识曲还在进行中")
 		return
 	}
-	if a.identify != nil || a.mini || a.song == nil || a.current() == nil {
+	if a.identify != nil || a.listening != nil || a.mini || a.song == nil || a.current() == nil {
 		return
 	}
 	dur := a.song.length
@@ -68,22 +74,36 @@ func (a *player) askRecognition(pos float64) {
 }
 func (a *player) confirmRecognition() {
 	q := a.identify
-	if q == nil || q.done != nil || q.track != a.current() || a.pending != nil {
+	if q == nil || q.done != nil || a.pending != nil || a.listening != nil || (q.system && len(q.clip) == 0) || (!q.system && (q.track == nil || q.track != a.current())) {
 		return
 	}
 	ch := make(chan string, 1)
 	q.done = ch
 	a.pending = ch
+	if q.system {
+		prepared := prepareExcerpt(q.clip)
+		clear(q.clip)
+		q.clip = prepared
+		clip := append([]byte(nil), prepared...)
+		go func() { defer clear(clip); ch <- recognizeWAV(clip) }()
+		return
+	}
 	go func(path string, start float64) { ch <- identifyMusic(path, start) }(q.track.path, q.start)
 }
 func (a *player) pollRecognition() bool {
-	if q := a.identify; q != nil && (q.track != a.current() || a.mini || a.tray) {
-		a.identify = nil
+	if q := a.identify; q != nil && (!q.system && q.track != a.current() || a.mini || a.tray) {
+		a.dismissRecognition()
+	}
+	if a.finishListening() {
+		return true
 	}
 	select {
 	case result := <-a.pending:
 		if q := a.identify; q != nil && q.done == a.pending {
 			q.result = result
+			if q.stop != nil && q.original != noMatch && result == noMatch {
+				q.result = q.original + "（加强未命中）"
+			}
 		}
 		a.pending = nil
 		return true
@@ -129,6 +149,9 @@ func clipWAV(path string, start float64) []byte {
 	if len(wav) == 44 {
 		return nil
 	}
+	return wavHeader(wav, rate)
+}
+func wavHeader(wav []byte, rate int) []byte {
 	copy(wav, "RIFF")
 	copy(wav[8:], "WAVEfmt ")
 	copy(wav[36:], "data")
@@ -143,7 +166,11 @@ func clipWAV(path string, start float64) []byte {
 	return wav
 }
 func identifyMusic(path string, start float64) string {
-	clip := clipWAV(path, start)
+	wav := clipWAV(path, start)
+	defer clear(wav)
+	return recognizeWAV(wav)
+}
+func recognizeWAV(clip []byte) string {
 	if clip == nil {
 		return "音频片段读取失败"
 	}
@@ -160,6 +187,7 @@ func identifyMusic(path string, start float64) string {
 	body = append(body, header...)
 	body = append(body, clip...)
 	body = append(body, "\r\n"+split+"--\r\n"...)
+	defer clear(body)
 	reply := make([]byte, 65536)
 	n := int(C.lookup(unsafe.Pointer(&body[0]), C.DWORD(len(body)), (*C.char)(unsafe.Pointer(&reply[0])), C.DWORD(len(reply))))
 	if n == -429 {
@@ -193,11 +221,13 @@ func recognitionResult(data []byte) string {
 		return "识曲服务暂时不可用"
 	}
 	if r.Result == nil || cleaned(r.Result.Title) == "" {
-		return "未找到匹配，试试副歌或其他片段"
+		return noMatch
 	}
 	name := cleaned(r.Result.Title)
 	if artist := cleaned(r.Result.Artist); artist != "" {
 		name += "  ·  " + artist
+	} else {
+		name += "  ·  未知艺人"
 	}
 	return name
 }
@@ -209,10 +239,16 @@ func (d *display) recognitionPanel(a *player, i *input) {
 	box(0, 0, d.w, d.h, 0, alpha(rl.Black, .52))
 	box(x-246*k, y-104*k, 492*k, 208*k, 21*k, dark)
 	rim(x-246*k, y-104*k, 492*k, 208*k, 21*k, alpha(accent, .33))
-	d.text("听歌识曲", x-213*k, y-68*k, 20*k, 0, 0, 600, 0, white)
-	d.text(clock(q.start)+"   /   "+clock(q.end), x+144*k, y-68*k, 13*k, 1, 0, 400, 2, sub)
+	heading := "识别本曲片段"
+	if q.system {
+		heading = "识别电脑声音"
+	}
+	d.text(heading, x-213*k, y-68*k, 20*k, 0, 0, 600, 0, white)
+	if !q.system {
+		d.text(clock(q.start)+"   /   "+clock(q.end), x+144*k, y-68*k, 13*k, 1, 0, 400, 2, sub)
+	}
 	if i.button("close", "关闭  Esc", x+211*k, y-68*k, k, sub) || i.pressed && !i.over(x, y, 492*k, 208*k) {
-		a.identify = nil
+		a.dismissRecognition()
 		return
 	}
 	if q.done != nil {
@@ -220,8 +256,58 @@ func (d *display) recognitionPanel(a *player, i *input) {
 		if text == "" {
 			text = "正在识别，关闭后仍会完成本次请求"
 		}
+		if q.system && q.stop == nil && q.result != "" && retryable(q.result) {
+			d.text(text, x, y-23*k, 18*k, .5, 436*k, 600, 0, accent)
+			d.label("加强识别会向 AudD 再发最多 4 个变速片段", x, y+10*k, 14*k, sub)
+			hot := i.hit(x+136*k, y+61*k, 152*k, 38*k)
+			box(x+60*k, y+42*k, 152*k, 38*k, 19*k, alpha(accent, .84+.16*flag(hot)))
+			d.label("加强识别", x+136*k, y+61*k, 15*k, dark)
+			if hot && i.pressed {
+				a.retryRecognition()
+			}
+			d.label("Esc  丢弃片段", x-158*k, y+61*k, 14*k, sub)
+			return
+		}
+		if q.stop != nil && q.result == "" {
+			text = "正在变速识别，关闭可停止后续请求"
+		}
 		d.text(text, x, y+7*k, 18*k, .5, 442*k, 600, 0, accent)
 		d.label("AudD  ·  识别结果不会修改曲库", x, y+66*k, 13*k, sub)
+		return
+	}
+	if q.system {
+		label, detail, action := "请在浏览器或其他应用播放音乐，Prism 会暂时暂停", "采集默认输出 10 秒，可能包含通知和通话声，发送前需确认", "开始采集"
+		if l := a.listening; l != nil {
+			elapsed := min(float32(listenSeconds), float32(time.Since(l.since).Seconds()))
+			label = fmt.Sprintf("正在听电脑声音    %.1f / %d 秒", elapsed, listenSeconds)
+			detail = "仅暂存在内存，关闭可取消采集"
+			action = "取消采集"
+			box(x-213*k, y+29*k, 426*k, 3*k, k, alpha(white, .15))
+			box(x-213*k, y+29*k, 426*k*elapsed/listenSeconds, 3*k, k, accent)
+		} else if q.clip != nil {
+			label = fmt.Sprintf("已采集 %.1f 秒电脑声音", float64(len(q.clip)-44)/(2*listenRate))
+			detail = "确认发送此片段给 AudD，关闭将丢弃片段"
+			action = "发送并识别"
+		} else if q.result != "" {
+			label = q.result
+			detail = "请检查其他应用的输出设备后重试"
+			action = "重新采集"
+		}
+		d.text(label, x-213*k, y-24*k, 16*k, 0, 426*k, 500, 0, white)
+		d.text(detail, x-213*k, y+7*k, 14*k, 0, 430*k, 400, 0, sub)
+		hot := i.hit(x+138*k, y+60*k, 150*k, 40*k)
+		box(x+63*k, y+40*k, 150*k, 40*k, 19*k, alpha(accent, .84+flag(hot)*.16))
+		d.label(action, x+138*k, y+60*k, 15*k, dark)
+		d.label("Esc  取消", x-177*k, y+60*k, 14*k, sub)
+		if hot && i.pressed {
+			if a.listening != nil {
+				a.dismissRecognition()
+			} else if q.clip == nil {
+				a.startListening()
+			} else {
+				a.confirmRecognition()
+			}
+		}
 		return
 	}
 	d.text(q.track.title, x-213*k, y-24*k, 16*k, 0, 422*k, 500, 0, white)
