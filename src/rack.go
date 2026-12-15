@@ -187,16 +187,14 @@ func (d *display) layout(a *player) []jewel {
 			lift = 1
 			brightness = 1
 			tr := ease(0, .54, jn)
-			sx, sy, sh := float32(.185), float32(.636), float32(.176)
-			if a.wideView {
-				sx, sy, sh = .302, .688, .136
-			}
-			x = mix(x, w*sx, tr)
+			sx, sh := d.sleeveSpot(a)
+			sy := mix(.724, .756, flag(a.wideView)) - .50*sh/h
+			x = mix(x, sx, tr)
 			y = mix(y, h*sy, tr) - .043*h*arch(tr)
 			angle = mix(angle, -.14, tr)
 			roll = mix(roll, 0, tr)
 			pitch = mix(pitch, -.11, tr)
-			size = mix(size, min(w*.104, h*sh), tr)
+			size = mix(size, sh, tr)
 			ext = 0
 		}
 		if id == at && a.flip > 0 {

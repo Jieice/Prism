@@ -63,7 +63,7 @@ func (d *display) discSize(a *player) (float32, float32, float32) {
 		s := min(d.w*.278, d.h*.387)
 		return d.w*.5 - .098*s, d.h * .622, s
 	}
-	s := min(d.w*.402, d.h*.573)
+	s := min(d.w*.345, d.h*.573)
 	return d.w*.5 - .098*s, d.h * .511, s
 }
 func (d *display) platter(a *player, tex rl.Texture2D) {

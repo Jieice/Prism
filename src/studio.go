@@ -49,6 +49,12 @@ func (d *display) preferences(a *player, i *input) {
 		d.label(s, cx, cy, 14*k, c)
 		return hot && i.pressed
 	}
+	d.text(appVersion, x+176*k, y+39*k, 14*k, 0, 112*k, 500, 0, sub)
+	if btn(396, 39, 135, "检查更新", false) {
+		i.pressed = false
+		a.updates.show()
+		return
+	}
 	for j, s := range []string{"迷你唱机  P", "桌面歌词  D", "收进托盘  T"} {
 		if btn(108+162*float32(j), 96, 148, s, j == 1 && a.desktop) {
 			switch j {
@@ -115,10 +121,19 @@ func (d *display) preferences(a *player, i *input) {
 		a.setWide(true)
 	}
 	if btn(438, 449, 134, "图片或视频", a.wideView && a.wallpaper != "") {
+		i.pressed = false
 		a.browseWallpaper()
 		return
 	}
-	d.text("可拖入本地图片或视频，视频始终静音。按 G 对比画质。", x+33*k, y+496*k, 13*k, 0, w-60*k, 400, 0, sub)
+	d.text("声道校准", x+33*k, y+496*k, 15*k, 0, 0, 500, 0, white)
+	for j, s := range []string{"试听左侧", "试听右侧"} {
+		if btn(206+102*float32(j), 496, 92, s, false) {
+			a.playChime(j)
+		}
+	}
+	if btn(438, 496, 134, []string{"反转左右  关", "反转左右  开"}[int(flag(a.reversed))], a.reversed) {
+		a.reverseChannels(!a.reversed)
+	}
 	s := "开启记忆"
 	if a.remember {
 		s = "关闭并清空"

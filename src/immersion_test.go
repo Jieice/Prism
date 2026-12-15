@@ -169,3 +169,69 @@ func TestLocalWallpaper(t *testing.T) {
 		t.Fatal("loop", prev)
 	}
 }
+func TestDeskClearance(t *testing.T) {
+	a := newPlayer()
+	defer a.close()
+	a.focus = true
+	a.journey = 1
+	for _, size := range [][2]float32{{1920, 1080}, {1320, 828}, {840, 570}, {1080, 1920}, {3440, 1440}} {
+		d := display{w: size[0], h: size[1], k: 1}
+		for _, wide := range []bool{false, true} {
+			a.setWide(wide)
+			for _, dir := range []float32{-1, 1} {
+				a.resetMonitors()
+				x, y, h := d.monitorLayout(a, a.monitors[0])
+				if dir < 0 {
+					x = d.w - x
+				}
+				y -= h / 2
+				d.interact(a, &input{x: x, y: y, pressed: true, down: true})
+				d.interact(a, &input{x: d.w * (.5 + dir*a.monitorSpan()*.91), y: y - d.h*.078, released: true})
+				m := a.matrix()
+				if dir < 0 && (m[2] != 0 || m[3] != 0) || dir > 0 && (m[0] != 0 || m[1] != 0) {
+					t.Fatal("channel", size, wide, dir, m)
+				}
+				for _, pair := range [][2]monitor{a.monitors, {{-1, 0}, {1, 0}}, {{-.56, 1}, {.56, -1}}, {{dir * .41, 1}, {dir * .38, 1}}} {
+					a.monitors = pair
+					d.fitMonitors(a)
+					_, _, deck := d.discSize(a)
+					cx, sh := d.sleeveSpot(a)
+					if sh < 1 || abs(cx-d.w/2) < .79*deck+.53*sh+4.9 || cx < sh*.53 || cx+sh*.53 > d.w {
+						t.Fatal("sleeve", size, wide, pair, cx, sh)
+					}
+					var distance float32
+					for _, s := range a.monitors {
+						x, _, h := d.monitorLayout(a, s)
+						distance += .3 * h
+						if abs(cx-x) < .53*sh+.3*h+4.9 || x < .3*h || x+.3*h > d.w || abs(x-d.w/2)+.01 < .79*deck+.3*h {
+							t.Fatal("box", size, wide, pair, cx, sh, x, h)
+						}
+					}
+					if abs(a.monitors[0].x-a.monitors[1].x)*a.monitorSpan()*d.w+.01 < distance {
+						t.Fatal("collision", a.monitors)
+					}
+				}
+			}
+		}
+	}
+}
+func TestWallpaperBrowser(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"1.PNG", "2.mp4", "3.flac", ".hidden.jpg"} {
+		if e := os.WriteFile(filepath.Join(dir, name), nil, 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if e := os.Mkdir(filepath.Join(dir, "风景"), 0700); e != nil {
+		t.Fatal(e)
+	}
+	var p wallChooser
+	p.open(filepath.Join(dir, "风景"))
+	p.up()
+	for end := time.Now().Add(2 * time.Second); !p.poll() && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+	}
+	if len(p.rows) != 3 || p.rows[0].kind != "文件夹" || p.rows[1].kind != "PNG" || p.rows[2].kind != "MP4" {
+		t.Fatal(p)
+	}
+}

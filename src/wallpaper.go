@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"time"
 	"unsafe"
 )
@@ -47,6 +46,7 @@ func (a *player) chooseWallpaper(path string) {
 		a.notice("请选择本地图片或视频")
 		return
 	}
+	a.chooser = nil
 	a.wallpaper = path
 	a.setWide(true)
 	a.options = false
@@ -54,12 +54,6 @@ func (a *player) chooseWallpaper(path string) {
 		a.immerse()
 	}
 	a.notice("正在打开壁纸，视频只播放画面")
-}
-func (a *player) browseWallpaper() {
-	var path [32768]uint16
-	if C.pickWallpaper(rl.GetWindowHandle(), (*C.uint16_t)(&path[0]), C.int(len(path))) != 0 {
-		a.chooseWallpaper(syscall.UTF16ToString(path[:]))
-	}
 }
 func readPicture(path string) wallFrame {
 	f, err := os.Open(path)

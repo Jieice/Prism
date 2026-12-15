@@ -43,7 +43,12 @@ int outputLost(void){return InterlockedExchange(&lost,0);}
 
 static int started, rate;
 static float cue[CUE_SAMPLES];
-static int cueFrame=-1;
+static int cueFrame=-1, cueChannel=-1, reverseOutput;
+void reverseStereo(int reverse){
+    AcquireSRWLockExclusive(&guard);
+    reverseOutput=reverse;
+    ReleaseSRWLockExclusive(&guard);
+}
 static float level=0.6f, gain=1, goal=1, step, peaks[2];
 static int remaining, metering;
 void setMeter(int enabled){
@@ -318,11 +323,13 @@ static void render(ma_device* d,void* dst,const void* in,ma_uint32 frames){
             if(k>=CUE_SAMPLES-1){cueFrame=-1;break;}
             float tick=(cue[k]+(cue[k+1]-cue[k])*(pos-k))*targetLevel;
             for(int ch=0;ch<2;ch++){
+                if(cueChannel>=0 && ch!=cueChannel)continue;
                 float x=out[2*j+ch];
                 out[2*j+ch]=x+tick*fmaxf(0,1-fabsf(x));
             }
         }
     }
+    if(reverseOutput)for(ma_uint32 j=0;j<frames;j++){float l=out[2*j];out[2*j]=out[2*j+1];out[2*j+1]=l;}
     ReleaseSRWLockExclusive(&guard);
 }
 Endpoint *listOutputs(unsigned *count){
@@ -377,11 +384,11 @@ void stopCue(void){
     ReleaseSRWLockExclusive(&guard);
     if(alone)pauseSong(NULL);
 }
-int playCue(const float *data,const uint16_t *id){
+int playCue(const float *data,const uint16_t *id,int channel){
     if(!targetLevel)return 0;
     if(!started && !prepareOutput(rate?rate:48000,id,0))return 0;
     AcquireSRWLockExclusive(&guard);
-    memcpy(cue,data,sizeof(cue));cueFrame=0;
+    memcpy(cue,data,sizeof(cue));cueChannel=channel;cueFrame=0;
     ReleaseSRWLockExclusive(&guard);
     if(!started){
         started=ma_device_start(&output)==MA_SUCCESS;

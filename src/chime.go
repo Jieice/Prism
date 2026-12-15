@@ -36,8 +36,20 @@ func (a *player) manualTrack(idx, step int, resume bool) {
 	if !a.cueAllowed(previous) || resume && !a.playing {
 		return
 	}
+	a.playChime(-1)
+}
+func (a *player) reverseChannels(on bool) { a.reversed = on; C.reverseStereo(C.int(flag(on))) }
+func (a *player) playChime(side int) {
+	if a.audibleVolume() == 0 || a.listening != nil {
+		a.notice("请先取消静音或结束识曲")
+		return
+	}
 	data := rackChime()
-	if C.playCue((*C.float)(&data[0]), wide(a.output.id)) != 0 && !a.playing {
+	if C.playCue((*C.float)(&data[0]), wide(a.output.id), C.int(side)) == 0 {
+		a.notice("无法播放提示音")
+		return
+	}
+	if !a.playing {
 		// 预留系统输出缓冲的时间，暂停时只短暂启动原设备。
 		a.cueUntil = time.Now().Add(300 * time.Millisecond)
 	}

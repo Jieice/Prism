@@ -58,9 +58,9 @@ int listenFrames(void *ptr);
 int endListen(void *ptr,void *dst);
 #define CUE_HZ 24000
 #define CUE_SAMPLES 4080
-int playCue(const float *data,const uint16_t *id);
+int playCue(const float *data,const uint16_t *id,int channel);
+void reverseStereo(int reverse);
 void stopCue(void);
-int pickWallpaper(void *window,uint16_t *path,int limit);
 void *movieOpen(const uint16_t *path,int *w,int *h);
 int movieRead(void *handle,void *dst,int64_t *time100ns);
 int movieRestart(void *handle);

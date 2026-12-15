@@ -4,8 +4,8 @@ package main
 #include <windows.h>
 #include <winhttp.h>
 // Redirect destinations are checked by the caller before starting a new request.
-static int fetchArt(const wchar_t *domain,const wchar_t *path,void *out,DWORD limit,wchar_t *next) {
- HINTERNET s=WinHttpOpen(L"Prism/2.4.3 (https://github.com/Jieice/Prism)",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,NULL,NULL,0),h=NULL,r=NULL;
+static int fetchHTTPS(const wchar_t *domain,const wchar_t *path,void *out,DWORD limit,wchar_t *next) {
+ HINTERNET s=WinHttpOpen(L"Prism/2.4.5 (https://github.com/Jieice/Prism)",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,NULL,NULL,0),h=NULL,r=NULL;
  int result=0;
  if(!s)return 0;
  WinHttpSetTimeouts(s,5000,5000,5000,10000);
@@ -17,7 +17,7 @@ static int fetchArt(const wchar_t *domain,const wchar_t *path,void *out,DWORD li
  if(!WinHttpSetOption(r,WINHTTP_OPTION_REDIRECT_POLICY,&policy,sizeof(policy)) || !WinHttpSendRequest(r,NULL,0,NULL,0,0,0)||!WinHttpReceiveResponse(r,NULL))goto end;
  if(!WinHttpQueryHeaders(r,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,NULL,&code,&n,NULL))goto end;
  if(code>=300 && code<400){
-    n=2048*sizeof(wchar_t);
+    n=4096*sizeof(wchar_t);
     if(WinHttpQueryHeaders(r,WINHTTP_QUERY_LOCATION,NULL,next,&n,NULL))result=-1;
  }else if(code==429||code==503)result=-2;
  else if(code==200){
@@ -53,6 +53,12 @@ import (
 	"time"
 	"unsafe"
 )
+
+func httpsGet(u *url.URL, buf []byte) (int, string) {
+	var next [4096]uint16
+	n := int(C.fetchHTTPS((*C.wchar_t)(unsafe.Pointer(wide(u.Hostname()))), (*C.wchar_t)(unsafe.Pointer(wide(u.RequestURI()))), unsafe.Pointer(&buf[0]), C.DWORD(len(buf)), (*C.wchar_t)(unsafe.Pointer(&next[0]))))
+	return n, syscall.UTF16ToString(next[:])
+}
 
 var coverDir = func() string {
 	exe, err := os.Executable()
@@ -155,10 +161,9 @@ func fetchArtwork(ctx context.Context, link string, search bool) ([]byte, bool) 
 		} else if host != "coverartarchive.org" && !archiveHost.MatchString(host) && !cloudImageHost.MatchString(host) {
 			break
 		}
-		var next [2048]uint16
-		n := int(C.fetchArt((*C.wchar_t)(unsafe.Pointer(wide(host))), (*C.wchar_t)(unsafe.Pointer(wide(u.RequestURI()))), unsafe.Pointer(&buf[0]), C.DWORD(len(buf)), (*C.wchar_t)(unsafe.Pointer(&next[0]))))
+		n, next := httpsGet(u, buf)
 		if n == -1 {
-			link = syscall.UTF16ToString(next[:])
+			link = next
 			continue
 		}
 		if n > 0 {

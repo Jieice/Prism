@@ -553,6 +553,9 @@ func (d *display) render(a *player, i *input, dt float32) {
 		d.miniView(a, i, dt)
 		return
 	}
+	if a.focus {
+		d.fitMonitors(a)
+	}
 	js := d.layout(a)
 	rl.BeginDrawing()
 	rl.ClearBackground(dark)
@@ -564,7 +567,7 @@ func (d *display) render(a *player, i *input, dt float32) {
 			rl.ShowCursor()
 		}
 	}
-	modal := a.identify != nil || a.findArt != nil
+	modal := a.identify != nil || a.findArt != nil || a.chooser != nil || a.updates.visible
 	original := i
 	if modal {
 		i = &input{x: i.x, y: i.y}
@@ -602,6 +605,16 @@ func (d *display) render(a *player, i *input, dt float32) {
 		i.blocked = false
 		d.preferences(a, i)
 	}
+	if a.chooser != nil {
+		i = original
+		i.blocked = false
+		d.wallPanel(a, i)
+	}
+	if a.updates.visible {
+		i = original
+		i.blocked = false
+		d.updatePanel(a, i)
+	}
 	if a.findArt != nil {
 		i = original
 		i.blocked = false
@@ -612,7 +625,7 @@ func (d *display) render(a *player, i *input, dt float32) {
 		i.blocked = false
 		d.recognitionPanel(a, i)
 	}
-	if time.Now().Before(a.until) && !i.volumeTip && a.identify == nil && a.findArt == nil {
+	if time.Now().Before(a.until) && !i.volumeTip && a.identify == nil && a.findArt == nil && a.chooser == nil && !a.updates.visible {
 		i.tip = a.message
 		i.tx = d.w / 2
 		i.ty = 95 * d.k

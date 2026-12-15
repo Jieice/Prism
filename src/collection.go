@@ -16,7 +16,9 @@ import (
 )
 
 type extras struct {
-	wideView                bool
+	wideView, reversed      bool
+	chooser                 *wallChooser
+	updates                 updateState
 	wallpaper               string
 	monitors                [2]monitor
 	heldMonitor             monitor
@@ -263,7 +265,7 @@ func (a *player) filtered() []int {
 type preferences struct {
 	Layout                                   string
 	Wallpaper                                string
-	Advanced, QuietRack                      bool
+	Advanced, QuietRack, Reversed            bool
 	Version                                  int
 	Remember                                 bool
 	Volume                                   float32
@@ -292,6 +294,7 @@ func (a *player) loadPrefs(path string) {
 		return
 	}
 	a.remember = true
+	a.reverseChannels(p.Reversed)
 	a.advanced, a.quietRack = p.Advanced, p.QuietRack
 	a.wideView = p.Layout != "room"
 	if a.wideView && validWallpaper(p.Wallpaper) {
@@ -351,6 +354,7 @@ func (a *player) savePrefs(on bool) error {
 			p.Layout = "wide"
 			p.Wallpaper = a.wallpaper
 		}
+		p.Reversed = a.reversed
 		p.Advanced, p.QuietRack = a.advanced, a.quietRack
 		if t := a.current(); t != nil {
 			p.Track = t.path

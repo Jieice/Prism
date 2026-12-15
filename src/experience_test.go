@@ -81,6 +81,7 @@ func TestLibrarySession(t *testing.T) {
 	a.q[1] = 1.8
 	a.balance = .11
 	a.advanced, a.quietRack = true, true
+	a.reverseChannels(true)
 	a.wallpaper = filepath.Join(dir, "全景.mp4")
 	if e := a.savePrefs(true); e != nil {
 		t.Fatal(e)
@@ -90,7 +91,7 @@ func TestLibrarySession(t *testing.T) {
 	b.sleep(true)
 	b.loadPrefs(path)
 	b.append(paths, false)
-	if !b.wideView || b.wallpaper != a.wallpaper || !b.advanced || !b.quietRack || !b.remember || !b.muted || b.vol != a.vol || b.eq != a.eq || b.delay != 300 || b.at != 1 || !b.current().favorite || math.Abs(b.song.time()-.85) > .001 || b.balance != a.balance || b.q != a.q || b.freq != a.freq || b.playing {
+	if !b.reversed || !b.wideView || b.wallpaper != a.wallpaper || !b.advanced || !b.quietRack || !b.remember || !b.muted || b.vol != a.vol || b.eq != a.eq || b.delay != 300 || b.at != 1 || !b.current().favorite || math.Abs(b.song.time()-.85) > .001 || b.balance != a.balance || b.q != a.q || b.freq != a.freq || b.playing {
 		t.Fatal("session restore")
 	}
 	if e := b.savePrefs(false); e != nil {
@@ -99,7 +100,7 @@ func TestLibrarySession(t *testing.T) {
 	c := newPlayer()
 	defer c.close()
 	c.loadPrefs(path)
-	if c.wallpaper != "" || c.remember || len(c.favorites) > 0 || c.resumePath != "" {
+	if c.reversed || c.wallpaper != "" || c.remember || len(c.favorites) > 0 || c.resumePath != "" {
 		t.Fatal("disable memory")
 	}
 }

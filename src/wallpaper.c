@@ -1,19 +1,10 @@
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <commdlg.h>
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
 #include "native.h"
-
-int pickWallpaper(void *window,uint16_t *path,int limit){
-    OPENFILENAMEW o={0};
-    o.lStructSize=sizeof(o);o.hwndOwner=window;o.lpstrFile=(wchar_t*)path;o.nMaxFile=limit;
-    o.lpstrFilter=L"Wallpapers (JPG, PNG, MP4, MOV, M4V)\0*.jpg;*.jpeg;*.png;*.mp4;*.mov;*.m4v\0Pictures\0*.jpg;*.jpeg;*.png\0Videos\0*.mp4;*.mov;*.m4v\0\0";
-    o.Flags=OFN_EXPLORER|OFN_FILEMUSTEXIST|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT;
-    return GetOpenFileNameW(&o);
-}
 
 typedef struct {
     HMODULE platform,reader;
@@ -58,7 +49,10 @@ done:
 }
 // 按需加载系统解码器，缺少媒体组件时仍可用图片和本地音乐。
 void *movieOpen(const uint16_t *path,int *w,int *h){
-    if(FAILED(CoInitializeEx(NULL,COINIT_MULTITHREADED)))return NULL;
+    // 线程可能刚被窗口组件用过，沿用它的 COM 模式并成对释放本次引用。
+    HRESULT hr=CoInitializeEx(NULL,COINIT_MULTITHREADED);
+    if(hr==RPC_E_CHANGED_MODE)hr=CoInitializeEx(NULL,COINIT_APARTMENTTHREADED);
+    if(FAILED(hr))return NULL;
     Movie *m=calloc(1,sizeof(*m));
     if(!m){CoUninitialize();return NULL;}
     IMFAttributes *opts=NULL;IMFMediaType *want=NULL;IMFByteStream *file=NULL;

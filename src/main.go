@@ -47,6 +47,25 @@ func (a *player) keys() bool {
 	// 按下和松开可能同时进入一帧，依次处理队列里的每次按下。
 	for key := rl.GetKeyPressed(); key != 0; key = rl.GetKeyPressed() {
 		event = true
+		if a.chooser != nil {
+			switch key {
+			case rl.KeyEscape:
+				a.chooser = nil
+			case rl.KeyBackspace:
+				a.chooser.up()
+			case rl.KeyPageDown:
+				a.chooser.start += 8
+			case rl.KeyPageUp:
+				a.chooser.start -= 8
+			}
+			continue
+		}
+		if a.updates.visible {
+			if key == rl.KeyEscape {
+				a.updates.hide()
+			}
+			continue
+		}
 		if a.findArt != nil {
 			if key == rl.KeyEscape {
 				a.closeArtPicker()
@@ -224,7 +243,7 @@ func main() {
 	resume := a.resumePath
 	defer a.close()
 	defer func() {
-		if a.remember {
+		if a.remember && !a.updates.installed {
 			a.savePrefs(true)
 		}
 	}()
@@ -289,6 +308,8 @@ func main() {
 		a.syncWindows()
 		event = a.pollRecognition() || event
 		event = a.pollArtPicker() || event
+		event = a.chooser.poll() || event
+		event = a.updates.poll() || event
 		if asleep {
 			// 歌曲结束由音频回调唤醒。最小化后只需偶尔检查新增文件。
 			delay := 250

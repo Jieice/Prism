@@ -26,9 +26,9 @@ func (a *player) cancelDrag() {
 func (a *player) setWide(wide bool) { a.cancelDrag(); a.wideView = wide }
 func (a *player) monitorSpan() float32 {
 	if a.wideView {
-		return .295
+		return .347
 	}
-	return .408
+	return .424
 }
 func (a *player) resetMonitors() {
 	a.monitors = [2]monitor{{-1, 0}, {1, 0}}
@@ -39,8 +39,15 @@ func (a *player) matrix() [4]float32 {
 		return [4]float32{1, 0, 0, 1}
 	}
 	var m [4]float32
+	group := min(abs(a.monitors[0].x), abs(a.monitors[1].x))
+	if a.monitors[0].x*a.monitors[1].x <= 0 {
+		group = 0
+	} else if a.drag != "speaker" {
+		group = 1
+	}
 	for j, s := range a.monitors {
 		x := clamp(s.x, -1, 1)
+		x = mix(x, float32(math.Copysign(1, float64(x))), ease(.12, .55, group))
 		level := 1 + .25*s.depth
 		m[j] = (1 - x) * .5 * level
 		m[j+2] = (1 + x) * .5 * level
@@ -61,8 +68,83 @@ func (d *display) monitorLayout(a *player, s monitor) (x, y, h float32) {
 	if a.wideView {
 		base, size = .743, .235
 	}
-	h = min(size*d.h, .44*a.monitorSpan()*d.w) * (1 + .165*s.depth)
+	// 两只音箱并排时也能放进唱机与屏幕边缘之间。
+	_, _, deck := d.discSize(a)
+	span := a.monitorSpan() * d.w
+	h = min(size*d.h*(1+.165*s.depth), (.5*d.w-span)*3.16, (span-.79*deck)*1.06)
 	return (.5 + s.x*a.monitorSpan()) * d.w, (base + s.depth*.078) * d.h, h
+}
+
+// 在唱机两侧找连续空位，封套边缘与底座和箱体均留出间隙。
+func (d *display) sleeveSpot(a *player) (float32, float32) {
+	_, _, deck := d.discSize(a)
+	maxSize := min(.104*d.w, mix(.176, .136, flag(a.wideView))*d.h)
+	gap := max(5*d.k, .018*deck)
+	bestX, bestSize := float32(0), float32(0)
+	for _, side := range []float32{-1, 1} {
+		from := .79 * deck
+		for j := 0; j < 3; j++ {
+			end, next := d.w*.5, d.w*.5
+			for id, s := range a.monitors {
+				if a.drag == "speaker" && a.dragIndex == id {
+					s = a.heldMonitor
+				}
+				x, _, h := d.monitorLayout(a, s)
+				u := (x - d.w*.5) * side
+				if u+.30*h > from && u-.30*h < end {
+					end = u - .30*h
+					next = u + .30*h
+				}
+			}
+			size := min(maxSize, (end-from-2*gap)/1.06)
+			if size > bestSize {
+				bestSize = size
+				bestX = d.w*.5 + side*(from+gap+.53*size)
+			}
+			if next >= d.w*.5 {
+				break
+			}
+			from = next
+		}
+		if bestSize >= .72*maxSize {
+			break
+		}
+	}
+	return bestX, bestSize
+}
+
+// 切换场景或改变窗口大小后，按新桌面宽度重新约束落点。
+func (d *display) fitMonitors(a *player) {
+	if a.drag == "speaker" {
+		return
+	}
+	before := a.monitors
+	span := d.w * a.monitorSpan()
+	_, _, deck := d.discSize(a)
+	var radius [2]float32
+	for j, s := range before {
+		_, _, h := d.monitorLayout(a, s)
+		radius[j] = .30 * h / span
+		u := clamp(abs(s.x), .79*deck/span+radius[j], 1)
+		a.monitors[j].x = float32(math.Copysign(float64(u), float64(s.x)))
+	}
+	if before[0].x*before[1].x > 0 {
+		near, far := 0, 1
+		if abs(before[0].x) > abs(before[1].x) {
+			near, far = 1, 0
+		}
+		sign := float32(math.Copysign(1, float64(before[0].x)))
+		sep := radius[0] + radius[1]
+		u, v := abs(a.monitors[near].x), abs(a.monitors[far].x)
+		if v-u < sep {
+			u = min(u, 1-sep)
+			a.monitors[near].x = sign * u
+			a.monitors[far].x = sign * (u + sep)
+		}
+	}
+	if a.monitors != before {
+		a.applyMonitors()
+	}
 }
 func (d *display) drawMonitors(a *player, held bool) {
 	fade := ease(.33, .85, a.journey)
@@ -100,24 +182,33 @@ func (d *display) interact(a *player, i *input) bool {
 		s := a.heldMonitor
 		s.x = clamp(s.x+(i.x-a.dragX)/(d.w*a.monitorSpan()), -1, 1)
 		s.depth = clamp(s.depth+(i.y-a.dragY)/(d.h*.078), -1, 1)
+		other := a.monitors[1-j]
+		_, _, oh := d.monitorLayout(a, other)
+		span := d.w * a.monitorSpan()
+		// 只有对准箱体中心才交换，其余落点贴近可用边缘。
+		swap := abs(s.x-other.x)*span < .16*oh && abs(s.depth-other.depth)*.078*d.h < .18*oh
+		if swap {
+			i.tip = "松手对调左右音箱"
+			i.tx = clamp(i.x, 110*k, d.w-110*k)
+			i.ty = i.y - 45*k
+		} else {
+			i.tip = "松手放置"
+			i.tx = clamp(i.x, 80*k, d.w-80*k)
+			i.ty = i.y - 45*k
+		}
 		if !i.down {
-			other := a.monitors[1-j]
-			// 两个场景复用同一对归一化落点，给转盘和另一只箱子留出空间。
-			if abs(s.x-other.x) < .31 {
+			if swap {
 				s = other
 				a.monitors[1-j] = a.heldMonitor
 				a.notice("两只音箱已对调")
-			} else {
-				if abs(s.x) < .68 {
-					s.x = float32(math.Copysign(.68, float64(s.x)))
-				}
-				if abs(s.x-other.x) < .31 {
-					s = a.heldMonitor
-				}
+			} else if s.x == 0 {
+				s.x = float32(math.Copysign(.001, float64(a.heldMonitor.x)))
 			}
 			a.drag = ""
+			i.tip = ""
 		}
 		a.monitors[j] = s
+		d.fitMonitors(a)
 		a.applyMonitors()
 		i.hand = true
 		i.pressed = false

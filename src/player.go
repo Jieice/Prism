@@ -80,6 +80,7 @@ type player struct {
 func newPlayer() *player {
 	a := &player{previous: -1, hover: map[int]float32{}, chrome: 1, lift: 1, seen: map[string]int{}, vol: .68, at: -1, hovered: -1, results: make(chan envelope, 1), files: make(chan []string, 8), hue: [3]float32{.39, .22, .45}}
 	a.wideView = true
+	a.reverseChannels(false)
 	a.resetMonitors()
 	a.favorites = map[string]bool{}
 	a.startArtwork()
@@ -560,7 +561,7 @@ func (a *player) update(dt float32) {
 			a.row = towards(a.row, row, 1-float32(math.Exp(-float64(dt)*10)))
 		}
 	}
-	fade := a.focus && a.playing && a.drag == "" && !a.list && !a.tuning && !a.options && a.identify == nil && time.Since(a.activity) > 3*time.Second
+	fade := a.focus && a.playing && a.drag == "" && !a.list && !a.tuning && !a.options && a.identify == nil && a.chooser == nil && !a.updates.visible && time.Since(a.activity) > 3*time.Second
 	if fade {
 		a.chrome = max(0, a.chrome-dt*2)
 	} else {

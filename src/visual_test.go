@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -88,6 +89,93 @@ func TestVisual(t *testing.T) {
 	if !a.focus || d.w != float32(rl.GetMonitorWidth(0)) {
 		t.Fatal("immersive", d.w, d.h, a.focus)
 	}
+	// 在真正的全屏窗口里打开面板，确保同一帧的点击不会穿透。
+	dir := t.TempDir()
+	art, err := os.ReadFile("assets/view0.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for j := range 10 {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.jpg", j)), art, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	frame(&input{x: 336 * d.k, y: 39 * d.k, pressed: true})
+	if a.chooser == nil || !a.focus {
+		t.Fatal("wallpaper panel")
+	}
+	a.chooser.open(dir)
+	for until := time.Now().Add(3 * time.Second); !a.chooser.poll() && time.Now().Before(until); {
+		time.Sleep(time.Millisecond)
+	}
+	frame(&input{x: d.w / 2, y: d.h / 2, wheel: -4})
+	if a.chooser.start != 2 {
+		t.Fatal("page")
+	}
+	frame(&input{x: d.w / 2, y: d.h/2 - 82*d.k, pressed: true})
+	if a.chooser != nil || a.wallpaper != filepath.Join(dir, "2.jpg") || !a.focus {
+		t.Fatal("pick image")
+	}
+	for until := time.Now().Add(3 * time.Second); d.wall.texture.ID == 0 && time.Now().Before(until); {
+		wait(1)
+	}
+	if d.wall.texture.ID == 0 {
+		t.Fatal("image render")
+	}
+	if ff, e := exec.LookPath("ffmpeg"); e == nil {
+		video := filepath.Join(dir, "0.mp4")
+		if out, e := exec.Command(ff, "-v", "error", "-f", "lavfi", "-i", "color=blue:size=640x360:rate=24:duration=1", "-f", "lavfi", "-i", "sine=frequency=778:duration=1", "-c:v", "libx264", "-c:a", "aac", video).CombinedOutput(); e != nil {
+			t.Fatal(e, string(out))
+		}
+		a.activity = time.Now()
+		wait(12)
+		frame(&input{x: 336 * d.k, y: 39 * d.k, pressed: true})
+		if a.chooser == nil || a.chooser.dir != dir {
+			t.Fatal("reopen wallpaper")
+		}
+		for until := time.Now().Add(3 * time.Second); !a.chooser.poll() && time.Now().Before(until); {
+			time.Sleep(time.Millisecond)
+		}
+		frame(&input{x: d.w / 2, y: d.h/2 - 44*d.k, pressed: true})
+		if a.wallpaper != video {
+			t.Fatal("pick video")
+		}
+		for until := time.Now().Add(3 * time.Second); !d.wall.video && time.Now().Before(until); {
+			wait(1)
+		}
+		if !d.wall.video || d.wall.texture.ID == 0 {
+			t.Fatal("video render")
+		}
+	}
+	a.setScene(0)
+	wait(2)
+	frame(&input{x: 172 * d.k, y: 39 * d.k, pressed: true})
+	k := min(d.k, d.h/640)
+	frame(&input{x: d.w/2 + 168*k, y: d.h/2 + 193*k, pressed: true})
+	if !a.reversed {
+		t.Fatal("reverse")
+	}
+	frame(&input{x: d.w/2 + 168*k, y: d.h/2 + 193*k, pressed: true})
+	frame(&input{x: d.w/2 + 168*k, y: d.h/2 + 146*k, pressed: true})
+	if a.chooser == nil || !a.options {
+		t.Fatal("settings picker")
+	}
+	frame(&input{pressed: true})
+	if !a.options || a.chooser != nil {
+		t.Fatal("close picker")
+	}
+	a.updates.result = make(chan updateResult, 1)
+	frame(&input{x: d.w/2 + 126*k, y: d.h/2 - 264*k, pressed: true})
+	if !a.updates.visible {
+		t.Fatal("check update")
+	}
+	a.updates.result <- updateResult{}
+	a.updates.poll()
+	frame(&input{x: d.w / 2, y: d.h/2 + 73*d.k, pressed: true})
+	if a.updates.visible || !a.options {
+		t.Fatal("update close")
+	}
+	a.options = false
 	a.activity = time.Now().Add(-4 * time.Second)
 	wait(80)
 	if a.chrome != 0 || !rl.IsCursorHidden() {
