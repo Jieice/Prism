@@ -15,8 +15,9 @@ import (
 type player struct {
 	listening                  *listening
 	findArt                    *artPicker
+	findLyrics                 *lyricPicker
 	identify                   *identification
-	pending                    chan string
+	pending                    chan recognitionReply
 	nextSong                   *source
 	nextIndex                  int
 	attempted                  bool
@@ -207,6 +208,7 @@ func (a *player) adopt(idx, step int, s *source) {
 		return
 	}
 	a.stopAnalysis()
+	a.closeLyricsPicker()
 	a.attempted = false
 	a.flipped = false
 	a.flip = 0
@@ -574,10 +576,12 @@ func (a *player) update(dt float32) {
 func (a *player) close() {
 	a.dismissRecognition()
 	if a.listening != nil {
-		<-a.listening.finished
+		result := <-a.listening.finished
+		clear(result.wav)
 		a.listening = nil
 	}
 	a.closeArtPicker()
+	a.closeLyricsPicker()
 	a.syncSong(true)
 	a.stopAnalysis()
 	setMeter(false)

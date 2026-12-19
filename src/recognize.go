@@ -18,7 +18,7 @@ static int lookup(const void *data, DWORD size, char *out, DWORD maxSize) {
     if (!WinHttpSendRequest(req,L"Content-Type: multipart/form-data; boundary=PrismAudioClip2B9A84",(DWORD)-1,(void*)data,size,size,0) || !WinHttpReceiveResponse(req,NULL)) goto done;
     DWORD code=0,n=sizeof(code),total=0;
     if (!WinHttpQueryHeaders(req,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,NULL,&code,&n,NULL)) goto done;
-    if(code==429){result=-429;goto done;}
+    if(code==429 || code==401 || code==403 || code>=500){result=-(int)code;goto done;}
     if(code!=200) goto done;
     while(total<maxSize){
         if(!WinHttpReadData(req,out+total,maxSize-total,&n))goto done;
@@ -47,14 +47,20 @@ import (
 const clipSeconds = 12
 const quotaMessage = "识曲额度已用完，请稍后再试或设置 AUDD_API_TOKEN"
 
+type recognitionReply struct {
+	result string
+	clip   []byte
+}
+
 type identification struct {
+	device     endpoint
 	system     bool
 	stop       chan struct{}
 	original   string
 	clip       []byte
 	track      *track
 	start, end float64
-	done       chan string
+	done       chan recognitionReply
 	result     string
 }
 
@@ -77,18 +83,22 @@ func (a *player) confirmRecognition() {
 	if q == nil || q.done != nil || a.pending != nil || a.listening != nil || (q.system && len(q.clip) == 0) || (!q.system && (q.track == nil || q.track != a.current())) {
 		return
 	}
-	ch := make(chan string, 1)
+	ch := make(chan recognitionReply, 1)
 	q.done = ch
 	a.pending = ch
-	if q.system {
-		prepared := prepareExcerpt(q.clip)
-		clear(q.clip)
-		q.clip = prepared
-		clip := append([]byte(nil), prepared...)
-		go func() { defer clear(clip); ch <- recognizeWAV(clip) }()
-		return
+	clip := q.clip
+	q.clip = nil
+	var path string
+	if !q.system {
+		path = q.track.path
 	}
-	go func(path string, start float64) { ch <- identifyMusic(path, start) }(q.track.path, q.start)
+	start := q.start
+	go func() {
+		if path != "" {
+			clip = clipWAV(path, start)
+		}
+		ch <- identifyClip(clip, recognizeWAV)
+	}()
 }
 func (a *player) pollRecognition() bool {
 	if q := a.identify; q != nil && (!q.system && q.track != a.current() || a.mini || a.tray) {
@@ -98,12 +108,16 @@ func (a *player) pollRecognition() bool {
 		return true
 	}
 	select {
-	case result := <-a.pending:
+	case reply := <-a.pending:
+		result := reply.result
 		if q := a.identify; q != nil && q.done == a.pending {
 			q.result = result
+			q.clip = reply.clip
 			if q.stop != nil && q.original != noMatch && result == noMatch {
 				q.result = q.original + "（加强未命中）"
 			}
+		} else {
+			clear(reply.clip)
 		}
 		a.pending = nil
 		return true
@@ -126,8 +140,10 @@ func clipWAV(path string, start float64) []byte {
 	stride := (s.rate + 47999) / 48000
 	rate := s.rate / stride
 	buf := make([]float32, 8192)
-	wav := make([]byte, 44, 44+2*clipSeconds*rate)
-	var sum float32
+	defer clear(buf)
+	samples := make([]int16, 0, 2*clipSeconds*rate)
+	defer clear(samples[:cap(samples)])
+	var sumL, sumR float32
 	count := 0
 	for left := clipSeconds * rate * stride; left > 0; {
 		n := s.read(buf[:min(2*left, len(buf))])
@@ -136,18 +152,42 @@ func clipWAV(path string, start float64) []byte {
 		}
 		left -= n
 		for i := range n {
-			sum += buf[2*i] + buf[2*i+1]
+			sumL += buf[2*i]
+			sumR += buf[2*i+1]
 			count++
 			if count == stride {
-				pcm := int16(clamp(sum/(2*float32(stride)), -1, 1) * 32767)
-				wav = binary.LittleEndian.AppendUint16(wav, uint16(pcm))
-				sum = 0
+				samples = append(samples, int16(clamp(sumL/float32(stride), -1, 1)*32767), int16(clamp(sumR/float32(stride), -1, 1)*32767))
+				sumL, sumR = 0, 0
 				count = 0
 			}
 		}
 	}
-	if len(wav) == 44 {
+	return monoWAV(samples, rate)
+}
+
+// 如果两声道相加后的能量比两个原声道都低，就选整段能量较高的一侧，避免反相抵消。
+func monoWAV(stereo []int16, rate int) []byte {
+	if len(stereo) == 0 {
 		return nil
+	}
+	var left, right, sum int64
+	for i := 0; i < len(stereo); i += 2 {
+		l, r := int64(stereo[i]), int64(stereo[i+1])
+		left += l * l
+		right += r * r
+		sum += (l + r) * (l + r)
+	}
+	wav := make([]byte, 44, len(stereo)+44)
+	for i := 0; i < len(stereo); i += 2 {
+		v := (int(stereo[i]) + int(stereo[i+1])) / 2
+		if sum < min(left, right) {
+			if left >= right {
+				v = int(stereo[i])
+			} else {
+				v = int(stereo[i+1])
+			}
+		}
+		wav = binary.LittleEndian.AppendUint16(wav, uint16(v))
 	}
 	return wavHeader(wav, rate)
 }
@@ -165,10 +205,21 @@ func wavHeader(wav []byte, rate int) []byte {
 	put(40, len(wav)-44)
 	return wav
 }
-func identifyMusic(path string, start float64) string {
-	wav := clipWAV(path, start)
-	defer clear(wav)
-	return recognizeWAV(wav)
+func identifyClip(wav []byte, lookup func([]byte) string) recognitionReply {
+	if len(wav) == 0 {
+		return recognitionReply{result: "音频片段读取失败"}
+	}
+	prepared := prepareExcerpt(wav)
+	clear(wav)
+	if len(prepared) == 0 {
+		return recognitionReply{result: "这段音频几乎无声，请换一段再试"}
+	}
+	result := lookup(prepared)
+	if !retryable(result) {
+		clear(prepared)
+		prepared = nil
+	}
+	return recognitionReply{result: result, clip: prepared}
 }
 func recognizeWAV(clip []byte) string {
 	if clip == nil {
@@ -192,6 +243,12 @@ func recognizeWAV(clip []byte) string {
 	n := int(C.lookup(unsafe.Pointer(&body[0]), C.DWORD(len(body)), (*C.char)(unsafe.Pointer(&reply[0])), C.DWORD(len(reply))))
 	if n == -429 {
 		return quotaMessage
+	}
+	if n == -401 || n == -403 {
+		return "AudD 拒绝访问，请检查账号或令牌"
+	}
+	if n <= -500 {
+		return "AudD 服务暂时不可用，请稍后重试"
 	}
 	if n <= 0 {
 		return "连接 AudD 失败，请检查网络后重试"
@@ -256,7 +313,7 @@ func (d *display) recognitionPanel(a *player, i *input) {
 		if text == "" {
 			text = "正在识别，关闭后仍会完成本次请求"
 		}
-		if q.system && q.stop == nil && q.result != "" && retryable(q.result) {
+		if len(q.clip) > 0 && q.stop == nil && retryable(q.result) {
 			d.text(text, x, y-23*k, 18*k, .5, 436*k, 600, 0, accent)
 			d.label("加强识别会向 AudD 再发最多 4 个变速片段", x, y+10*k, 14*k, sub)
 			hot := i.hit(x+136*k, y+61*k, 152*k, 38*k)
@@ -276,7 +333,7 @@ func (d *display) recognitionPanel(a *player, i *input) {
 		return
 	}
 	if q.system {
-		label, detail, action := "请在浏览器或其他应用播放音乐，Prism 会暂时暂停", "采集默认输出 10 秒，可能包含通知和通话声，发送前需确认", "开始采集"
+		label, detail, action := "请播放音乐，采集时 Prism 会暂停，发送前需确认", "采集 10 秒，可能包含通知和通话声", "开始采集"
 		if l := a.listening; l != nil {
 			elapsed := min(float32(listenSeconds), float32(time.Since(l.since).Seconds()))
 			label = fmt.Sprintf("正在听电脑声音    %.1f / %d 秒", elapsed, listenSeconds)
@@ -298,7 +355,17 @@ func (d *display) recognitionPanel(a *player, i *input) {
 		hot := i.hit(x+138*k, y+60*k, 150*k, 40*k)
 		box(x+63*k, y+40*k, 150*k, 40*k, 19*k, alpha(accent, .84+flag(hot)*.16))
 		d.label(action, x+138*k, y+60*k, 15*k, dark)
-		d.label("Esc  取消", x-177*k, y+60*k, 14*k, sub)
+		if a.listening == nil && q.clip == nil {
+			change := i.hit(x-81*k, y+60*k, 264*k, 40*k)
+			box(x-213*k, y+40*k, 264*k, 40*k, 18*k, alpha(white, .07+.06*flag(change)))
+			d.text("切换输出   "+q.device.name, x-81*k, y+60*k, 14*k, .5, 244*k, 500, 0, accent)
+			if change && i.pressed {
+				q.device = nextOutput(q.device, outputs())
+				q.result = ""
+			}
+		} else {
+			d.text(q.device.name, x-213*k, y+60*k, 14*k, 0, 253*k, 400, 0, sub)
+		}
 		if hot && i.pressed {
 			if a.listening != nil {
 				a.dismissRecognition()

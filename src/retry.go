@@ -89,17 +89,17 @@ func retryExcerpt(wav []byte, stop <-chan struct{}, lookup func([]byte) string) 
 func retryable(result string) bool { return result == noMatch || strings.Contains(result, "  ·  ") }
 func (a *player) retryRecognition() {
 	q := a.identify
-	if q == nil || !q.system || len(q.clip) == 0 || q.stop != nil || a.pending != nil || !retryable(q.result) {
+	if q == nil || !q.system && q.track != a.current() || len(q.clip) == 0 || q.stop != nil || a.pending != nil || !retryable(q.result) {
 		return
 	}
 	stop := make(chan struct{})
 	q.stop = stop
-	ch := make(chan string, 1)
+	ch := make(chan recognitionReply, 1)
 	q.done = ch
 	a.pending = ch
 	q.original = q.result
 	q.result = ""
 	clip := q.clip
 	q.clip = nil
-	go func() { defer clear(clip); ch <- retryExcerpt(clip, stop, recognizeWAV) }()
+	go func() { defer clear(clip); ch <- recognitionReply{result: retryExcerpt(clip, stop, recognizeWAV)} }()
 }

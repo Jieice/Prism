@@ -5,20 +5,18 @@ import (
 	"fmt"
 	rl "github.com/gen2brain/raylib-go/raylib"
 	"os"
-	"strings"
 	"time"
 )
 
 type artPicker struct {
-	track   *track
-	request artRequest
-	file    string
-	saved   bool
-	cancel  context.CancelFunc
-	done    chan artReply
-	result  artReply
-	tex     rl.Texture2D
-	index   int
+	track  *track
+	query  songQuery
+	file   string
+	saved  bool
+	cancel context.CancelFunc
+	done   chan artReply
+	result artReply
+	tex    rl.Texture2D
 }
 
 func (p *artPicker) clearPreview() {
@@ -49,35 +47,34 @@ func (a *player) openArtPicker() {
 	_, dur := a.position()
 	name := coverFile(t.path, info)
 	_, err = os.Lstat(name)
-	a.findArt = &artPicker{track: t, request: artRequest{t.artist, t.title, t.album, int(dur)}, file: name, saved: err == nil}
+	a.findArt = &artPicker{track: t, query: newSongQuery(t, int(dur)), file: name, saved: err == nil}
 	a.cancelDrag()
 }
 func (p *artPicker) search(next bool) {
-	if p.done != nil {
+	if p.done != nil || next && len(p.result.choices) == 0 {
 		return
 	}
+	query := p.query.value()
+	if query.title == "" {
+		p.result.message = "请填写歌名"
+		return
+	}
+	p.query.focus = 0
 	p.clearPreview()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	p.cancel = cancel
 	ch := make(chan artReply, 1)
 	p.done = ch
-	query := p.request
+
 	picks := p.result.choices
-	if next {
-		p.index = (p.index + 1) % len(picks)
-	} else {
-		p.index = 0
-	}
-	index := p.index
+	index := p.result.index
 	go func() {
 		defer cancel()
 		if !next {
 			ch <- lookupFront(ctx, query)
 			return
 		}
-		answer := getFront(ctx, picks[index:])
-		answer.choices = picks
-		ch <- answer
+		ch <- getFront(ctx, picks, (index+1)%len(picks))
 	}()
 }
 func (a *player) pollArtPicker() bool {
@@ -216,7 +213,7 @@ func (d *display) coverPanel(a *player, i *input) {
 		return hot && i.pressed
 	}
 	text("歌曲封面", -248, -142, 20, 220, white)
-	text(p.request.title+"   ·   "+p.request.artist, -248, -106, 15, 490, accent)
+	text(p.query.summary(), -248, -106, 15, 490, accent)
 	preview := p.tex
 	if preview.ID == 0 && len(p.result.choices) == 0 {
 		preview = p.track.tex
@@ -234,35 +231,38 @@ func (d *display) coverPanel(a *player, i *input) {
 	}
 	picks := p.result.choices
 	if len(picks) == 0 {
-		text("查找专辑封面", -58, -58, 18, 300, white)
-		text("向网易云音乐查询歌名和艺人", -58, -18, 14, 302, sub)
-		text("无图时再查 MusicBrainz 和封面库", -58, 8, 14, 302, sub)
-		text("只保存你选中的图片，原曲保持不变", -58, 34, 14, 308, sub)
+		d.queryFields(&p.query, i, x-58*k, y-58*k, 304*k)
+		text("先查网易云，再查 MusicBrainz 和封面库", -58, 30, 14, 310, sub)
 		if button("联网查找", 182, 134, true) {
 			p.search(false)
 		}
 	} else {
-		c := picks[p.index]
+		c := picks[p.result.index]
 		source := "网易云音乐"
 		if groupID.MatchString(c.id) {
 			source = "MusicBrainz"
 		}
-		text(fmt.Sprintf("%s    候选 %d / %d", source, p.index+1, len(picks)), -58, -62, 14, 285, accent)
+		text(fmt.Sprintf("%s    候选 %d / %d", source, p.result.index+1, len(picks)), -58, -62, 14, 285, accent)
 		text(c.album, -58, -29, 18, 303, white)
 		text(c.artist, -58, -1, 15, 303, sub)
 		hint := "请核对歌手和专辑版本"
-		if !strings.EqualFold(c.artist, p.request.artist) {
+		if source == "MusicBrainz" && !musicArtistMatch(p.query.request.artist, c.artist) {
 			hint = "艺人未匹配，请仔细核对"
-		} else if p.request.album != "" && !strings.EqualFold(p.request.album, c.album) {
+		} else if p.query.request.album != "" && !musicEqual(p.query.request.album, c.album) {
 			hint = "专辑与本地标签不同"
-		} else if c.seconds > 1 && p.request.seconds > 0 && absInt(c.seconds-p.request.seconds) > 3 {
+		} else if c.seconds > 1 && p.query.request.seconds > 0 && absInt(c.seconds-p.query.request.seconds) > 3 {
 			hint = "时长不同，可能是其他版本"
 		}
 		if c.seconds > 1 {
 			hint += "    " + clock(float64(c.seconds))
 		}
 		text(hint, -58, 31, 14, 305, accent)
-		if len(picks) > 1 && button("换一张", 48, 98, false) {
+		if button("修改搜索", -62, 90, false) {
+			p.clearPreview()
+			p.result = artReply{}
+			return
+		}
+		if len(picks) > 1 && button("换一张", 42, 98, false) {
 			p.search(true)
 			return
 		}

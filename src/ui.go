@@ -217,20 +217,27 @@ func (d *display) lyrics(a *player, i *input) {
 	cx, cy := w*.708, h*.367
 
 	if len(a.lines) == 0 {
-		d.label("暂无同步歌词", cx, cy, 19*k, sub)
+		d.label("暂无同步歌词", cx, cy-25*k, 19*k, sub)
+		hot := i.hit(cx, cy+27*k, 152*k, 38*k)
+		box(cx-76*k, cy+8*k, 152*k, 38*k, 19*k, alpha(accent, .84+flag(hot)*.16))
+		d.label("查找歌词", cx, cy+27*k, 15*k, dark)
+		if hot && i.pressed {
+			i.pressed = false
+			a.openLyricsPicker()
+		}
 		return
 	}
 	d.verses(a, i, cx, cy, w*.46, h*.148, h*.593, .5)
 	y := h * .671
-	for j, s := range []string{languages[a.language], "−", fmt.Sprintf("%+.1f s", float64(a.delay)/1000), "+", "桌面歌词"} {
-		x := cx + []float32{-127, -61, -6, 49, 122}[j]*k
-		width := []float32{74, 36, 72, 36, 92}[j] * k
+	for j, s := range []string{languages[a.language], "−", fmt.Sprintf("%+.1f s", float64(a.delay)/1000), "+", "桌面歌词", "查找歌词"} {
+		x := cx + []float32{-177, -118, -63, -8, 61, 165}[j]*k
+		width := []float32{74, 36, 72, 36, 92, 92}[j] * k
 		hot := i.hit(x, y, width, 36*k)
 		col := sub
-		if hot || j == 4 && a.desktop || j == 0 {
+		if hot || j == 4 && a.desktop || j == 0 || j == 5 {
 			col = accent
 		}
-		if hot || j == 0 || j == 4 {
+		if hot || j == 0 || j >= 4 {
 			box(x-width/2, y-16*k, width, 32*k, 15*k, alpha(col, .07+.08*flag(hot)))
 		}
 		d.label(s, x, y, 14*k, col)
@@ -246,6 +253,9 @@ func (d *display) lyrics(a *player, i *input) {
 				a.adjustDelay(100)
 			case 4:
 				a.desktop = !a.desktop
+			case 5:
+				i.pressed = false
+				a.openLyricsPicker()
 			}
 		}
 	}
@@ -567,7 +577,7 @@ func (d *display) render(a *player, i *input, dt float32) {
 			rl.ShowCursor()
 		}
 	}
-	modal := a.identify != nil || a.findArt != nil || a.chooser != nil || a.updates.visible
+	modal := a.identify != nil || a.findArt != nil || a.findLyrics != nil || a.chooser != nil || a.updates.visible
 	original := i
 	if modal {
 		i = &input{x: i.x, y: i.y}
@@ -620,12 +630,17 @@ func (d *display) render(a *player, i *input, dt float32) {
 		i.blocked = false
 		d.coverPanel(a, i)
 	}
+	if a.findLyrics != nil {
+		i = original
+		i.blocked = false
+		d.lyricsPanel(a, i)
+	}
 	if a.identify != nil {
 		i = original
 		i.blocked = false
 		d.recognitionPanel(a, i)
 	}
-	if time.Now().Before(a.until) && !i.volumeTip && a.identify == nil && a.findArt == nil && a.chooser == nil && !a.updates.visible {
+	if time.Now().Before(a.until) && !i.volumeTip && a.identify == nil && a.findArt == nil && a.findLyrics == nil && a.chooser == nil && !a.updates.visible {
 		i.tip = a.message
 		i.tx = d.w / 2
 		i.ty = 95 * d.k

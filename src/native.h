@@ -53,7 +53,7 @@ int outputLost(void);
 int getMixRate(const uint16_t *id);
 int deviceChanged(void);
 void watchOutputs(int start);
-void *beginListen(int hz,int capacity);
+void *beginListen(int hz,int capacity,const uint16_t *id);
 int listenFrames(void *ptr);
 int endListen(void *ptr,void *dst);
 #define CUE_HZ 24000

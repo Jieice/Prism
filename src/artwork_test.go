@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image"
 	"image/jpeg"
+	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
@@ -83,5 +84,21 @@ func TestCloudChoices(t *testing.T) {
 	picks := cloudChoices(payload, artRequest{title: "Song", artist: "Band", album: "LP", seconds: 200})
 	if len(picks) != 3 || picks[0].id != "https://p2.music.126.net/1.jpg?param=900y900" || picks[1].album != "Mix" {
 		t.Fatal(picks)
+	}
+}
+func TestPNGFront(t *testing.T) {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 900, 900))); err != nil {
+		t.Fatal(err)
+	}
+	im, b := frontImage(buf.Bytes())
+	if im == nil || im.Bounds().Dx() != 900 {
+		t.Fatal("PNG cover rejected")
+	}
+	if _, err := jpeg.Decode(bytes.NewReader(b)); err != nil {
+		t.Fatal(err)
+	}
+	if im, _ = frontImage(buf.Bytes()[:buf.Len()-10]); im != nil {
+		t.Fatal("partial image accepted")
 	}
 }

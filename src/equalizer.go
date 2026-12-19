@@ -315,15 +315,7 @@ func (d *display) equalizer(a *player, i *input) {
 		tip = fmt.Sprintf("独占输出 %g kHz，点击切换设备", float64(streamRate())/1000)
 	}
 	if button(162, 258, "输出   "+name, tip, a.output.id != "") {
-		devices := outputs()
-		next := 0
-		for j, dev := range devices {
-			if a.output.id == dev.id {
-				next = (j + 1) % len(devices)
-				break
-			}
-		}
-		a.switchOutput(devices[next], a.exclusive)
+		a.switchOutput(nextOutput(a.output, outputs()), a.exclusive)
 	}
 	mode := "共享输出"
 	if a.exclusive {
@@ -498,4 +490,12 @@ func (d *display) signalPanel(a *player, i *input, x, y, k float32, rate int) {
 		}
 		a.applyEQ()
 	}
+}
+func nextOutput(current endpoint, devices []endpoint) endpoint {
+	for j, dev := range devices {
+		if current.id == dev.id {
+			return devices[(j+1)%len(devices)]
+		}
+	}
+	return devices[0]
 }

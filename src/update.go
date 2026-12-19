@@ -19,7 +19,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const appVersion = "2.4.5"
+const appVersion = "2.4.6"
 const releasesURL = "https://github.com/Jieice/Prism/releases/download/"
 
 type updateAsset struct {

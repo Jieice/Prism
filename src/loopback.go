@@ -25,14 +25,14 @@ type listening struct {
 	since    time.Time
 }
 
-func recordOutput(cancel <-chan struct{}, seconds int) listenResult {
+func recordOutput(cancel <-chan struct{}, seconds int, outputID string) listenResult {
 	// 在同一线程初始化和释放 WASAPI 设备。
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	limit := listenRate * seconds
-	device := C.beginListen(listenRate, C.int(limit))
+	device := C.beginListen(listenRate, C.int(limit), wide(outputID))
 	if device == nil {
-		return listenResult{problem: "无法打开默认输出，请检查声卡或独占模式"}
+		return listenResult{problem: "无法打开所选输出，请检查设备或独占模式"}
 	}
 	defer func() {
 		if device != nil {
@@ -56,10 +56,11 @@ collect:
 			}
 		}
 	}
-	wav := make([]byte, 44+2*limit)
-	n := int(C.endListen(device, unsafe.Pointer(&wav[44])))
+	samples := make([]int16, 2*limit)
+	defer clear(samples)
+	n := int(C.endListen(device, unsafe.Pointer(&samples[0])))
 	device = nil
-	return outputClip(wav[:44+2*n])
+	return outputClip(monoWAV(samples[:2*n], listenRate))
 }
 func outputClip(wav []byte) listenResult {
 	// 跳过静音和短暂的提示音。
@@ -72,7 +73,7 @@ func outputClip(wav []byte) listenResult {
 	}
 	if active < listenRate/4 || len(wav) < 44+listenRate*2 {
 		clear(wav)
-		return listenResult{problem: "未听到足够的声音，请用默认扬声器或耳机播放音乐"}
+		return listenResult{problem: "未听到足够的声音，请切换设备或提高音量"}
 	}
 	return listenResult{wav: wavHeader(wav, listenRate)}
 }
@@ -84,7 +85,7 @@ func (a *player) askSystem() {
 	if a.identify != nil || a.mini || a.listening != nil {
 		return
 	}
-	a.identify = &identification{system: true}
+	a.identify = &identification{system: true, device: endpoint{name: "系统默认"}}
 	a.cancelDrag()
 	a.options = false
 }
@@ -104,7 +105,8 @@ func (a *player) startListening() {
 	}
 	a.listening = l
 	l.since = time.Now()
-	go func() { l.finished <- recordOutput(l.cancel, listenSeconds) }()
+	id := q.device.id
+	go func() { l.finished <- recordOutput(l.cancel, listenSeconds, id) }()
 }
 func (a *player) dismissRecognition() {
 	if a.identify != nil {

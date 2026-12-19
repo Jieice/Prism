@@ -29,7 +29,10 @@ func (a *player) keys() bool {
 	event := a.actions()
 	ctrl := rl.IsKeyDown(rl.KeyLeftControl) || rl.IsKeyDown(rl.KeyRightControl)
 	for ch := rl.GetCharPressed(); ch > 0; ch = rl.GetCharPressed() {
-		if a.searching && a.list && !ctrl && ch >= 32 && len(a.query) < 256 {
+		if q := a.activeQuery(); q != nil && !ctrl && ch >= 32 {
+			q.typeText(string(rune(ch)))
+			event = true
+		} else if a.findLyrics == nil && a.findArt == nil && a.searching && a.list && !ctrl && ch >= 32 && len(a.query) < 256 {
 			a.query += string(rune(ch))
 			a.scroll = 0
 			a.dirty = true
@@ -37,7 +40,7 @@ func (a *player) keys() bool {
 		}
 	}
 	if paths := dropPaths(); len(paths) > 0 {
-		if len(paths) == 1 && wallpaperKind(paths[0]) != "" && !a.mini && a.identify == nil && a.findArt == nil {
+		if len(paths) == 1 && wallpaperKind(paths[0]) != "" && !a.mini && a.identify == nil && a.findArt == nil && a.findLyrics == nil {
 			a.chooseWallpaper(paths[0])
 		} else {
 			a.add(paths)
@@ -66,9 +69,27 @@ func (a *player) keys() bool {
 			}
 			continue
 		}
+		if q := a.activeQuery(); q != nil && key != rl.KeyEscape {
+			if key == rl.KeyEnter || key == rl.KeyKpEnter {
+				if a.findArt != nil {
+					a.findArt.search(false)
+				} else {
+					a.findLyrics.search(false)
+				}
+			} else {
+				q.key(key, ctrl)
+			}
+			continue
+		}
 		if a.findArt != nil {
 			if key == rl.KeyEscape {
 				a.closeArtPicker()
+			}
+			continue
+		}
+		if a.findLyrics != nil {
+			if key == rl.KeyEscape {
+				a.closeLyricsPicker()
 			}
 			continue
 		}
@@ -308,6 +329,7 @@ func main() {
 		a.syncWindows()
 		event = a.pollRecognition() || event
 		event = a.pollArtPicker() || event
+		event = a.pollLyricsPicker() || event
 		event = a.chooser.poll() || event
 		event = a.updates.poll() || event
 		if asleep {

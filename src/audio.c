@@ -418,15 +418,20 @@ static void collectPCM(ma_device *device, void *out, const void *input, ma_uint3
     LONG offset=InterlockedCompareExchange(&b->used,0,0);
     int n=min((int)frames,b->capacity-offset);
     if(n<=0 || !input)return;
-    memcpy(b->pcm+offset,input,n*sizeof(int16_t));
+    memcpy(b->pcm+2*offset,input,2*n*sizeof(int16_t));
     InterlockedExchange(&b->used,offset+n);
 }
-void *beginListen(int hz,int capacity){
-    ListenBuffer *b=calloc(1,sizeof(*b)+capacity*sizeof(int16_t));
+void *beginListen(int hz,int capacity,const uint16_t *id){
+    ListenBuffer *b=calloc(1,sizeof(*b)+2*capacity*sizeof(int16_t));
     if(!b)return NULL;
     b->capacity=capacity;
     ma_device_config cfg=ma_device_config_init(ma_device_type_loopback);
-    cfg.capture.format=ma_format_s16;cfg.capture.channels=1;cfg.sampleRate=hz;
+    cfg.capture.format=ma_format_s16;cfg.capture.channels=2;cfg.sampleRate=hz;
+    ma_device_id device={0};
+    if(id && *id){
+        wcsncpy((wchar_t*)device.wasapi,(const wchar_t*)id,63);
+        cfg.capture.pDeviceID=&device;
+    }
     cfg.dataCallback=collectPCM;cfg.pUserData=b;cfg.wasapi.noAutoStreamRouting=MA_TRUE;
     ma_backend backend=ma_backend_wasapi;
     if(ma_device_init_ex(&backend,1,NULL,&cfg,&b->device)!=MA_SUCCESS){free(b);return NULL;}
@@ -438,6 +443,6 @@ int endListen(void *ptr,void *dst){
     ListenBuffer *b=ptr;
     ma_device_uninit(&b->device);
     int n=b->used;
-    if(dst)memcpy(dst,b->pcm,n*sizeof(int16_t));
-    SecureZeroMemory(b->pcm,n*sizeof(int16_t));free(b);return n;
+    if(dst)memcpy(dst,b->pcm,2*n*sizeof(int16_t));
+    SecureZeroMemory(b->pcm,2*n*sizeof(int16_t));free(b);return n;
 }
